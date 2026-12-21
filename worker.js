@@ -1,12 +1,12 @@
 export default {
   async fetch(request) {
     const status = {
-      nama: "Tarnacoin Node",
-      simbol: "TRNA",
-      versi: "0.1.3",
-      jaringan: "testnet",
-      tinggi_blok: 0,
-      pesan: "Node pertama Tarnacoin hidup"
+      name: "Tarnacoin Node",
+      symbol: "TRNA",
+      version: "0.1.4",
+      network: "testnet",
+      block_height: 0,
+      message: "The first Tarnacoin node is alive"
     };
     return new Response(JSON.stringify(status, null, 2), {
       headers: {
