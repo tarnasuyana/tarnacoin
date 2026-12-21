@@ -10,7 +10,8 @@ img{width:160px;border-radius:50%}
 button{background:#f5b301;border:0;padding:14px 28px;font-size:18px;border-radius:10px;font-weight:bold}
 button:disabled{background:#777}
 .kecil{padding:8px 16px;font-size:14px}
-#hasil{word-break:break-all;text-align:left;background:#222;padding:14px;border-radius:10px;margin-top:16px}
+input{width:90%;padding:12px;margin:6px 0;border-radius:10px;border:0;font-size:16px}
+#hasil,#riwayat{word-break:break-all;text-align:left;background:#222;padding:14px;border-radius:10px;margin-top:16px}
 .saldo{font-size:28px;color:#f5b301;font-weight:bold}
 #alamat{word-break:break-all;background:#222;padding:12px;border-radius:10px;margin:10px 0;color:#f5b301}
 #kunci{display:none;background:#3a1414;border:1px solid #a33;padding:14px;border-radius:10px;margin:10px 0;font-size:18px;line-height:1.8}
@@ -32,6 +33,12 @@ button:disabled{background:#777}
 <p>Blok berikutnya: <span id="blokBerikut">0</span></p>
 <button id="tombol" onclick="tambang()">Mulai Menambang</button>
 <div id="hasil">Blok belum ditambang.</div>
+<h2>Kirim TRNA</h2>
+<input id="tujuan" placeholder="Alamat tujuan TRNA...">
+<input id="jumlah" type="number" placeholder="Jumlah TRNA">
+<br>
+<button class="kecil" onclick="kirim()">Kirim</button>
+<div id="riwayat">Belum ada kiriman.</div>
 <script>
 const KATA = ['apel','api','awan','batu','bintang','bulan','bunga','burung','cahaya','danau','daun','emas','garam','gunung','hujan','ikan','jalan','jembatan','kayu','kertas','kopi','kuda','laut','lembah','matahari','mawar','meja','naga','ombak','padi','pasir','pelangi','perahu','pohon','pulau','ranting','roda','rumah','sawah','senja','sungai','tanah','tangga','taman','telur','tembok','tenda','terang','tinta','topi','udara','ular','ungu','waktu','warna','wilayah','yakin','zaman','angin','arena','asap','atap','awan2','badai'];
 let kunci = localStorage.getItem('trna_kunci');
@@ -61,15 +68,35 @@ function salin(){
 let saldo = Number(localStorage.getItem('trna_saldo') || 0);
 let blok = Number(localStorage.getItem('trna_blok') || 0);
 let hashSebelumnya = localStorage.getItem('trna_hash') || 'GENESIS';
+let riwayat = JSON.parse(localStorage.getItem('trna_riwayat') || '[]');
 function tampil(){
   document.getElementById('saldo').textContent = saldo;
   document.getElementById('blokBerikut').textContent = blok;
+  if(riwayat.length){
+    document.getElementById('riwayat').innerHTML =
+      riwayat.map(t=>'Kirim ' + t.jumlah + ' TRNA ke ' + t.tujuan +
+      '<br>Hash transaksi: ' + t.hash).join('<hr>');
+  }
 }
 tampil();
 async function sha256(teks){
   const data = new TextEncoder().encode(teks);
   const hash = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function kirim(){
+  const tujuan = document.getElementById('tujuan').value.trim();
+  const jumlah = Number(document.getElementById('jumlah').value);
+  if(!tujuan.startsWith('TRNA')){ alert('Alamat tujuan harus diawali TRNA'); return; }
+  if(!(jumlah > 0)){ alert('Jumlah harus lebih dari 0'); return; }
+  if(jumlah > saldo){ alert('Saldo tidak cukup'); return; }
+  const hash = await sha256(alamat + '|' + tujuan + '|' + jumlah + '|' + Date.now());
+  saldo -= jumlah;
+  riwayat.unshift({tujuan, jumlah, hash});
+  localStorage.setItem('trna_saldo', saldo);
+  localStorage.setItem('trna_riwayat', JSON.stringify(riwayat));
+  tampil();
+  alert('Terkirim ' + jumlah + ' TRNA');
 }
 async function tambang(){
   const tombol = document.getElementById('tombol');
