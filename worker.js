@@ -3,7 +3,7 @@ export default {
     const status = {
       nama: "Tarnacoin Node",
       simbol: "TRNA",
-      versi: "0.1.2",
+      versi: "0.1.3",
       jaringan: "testnet",
       tinggi_blok: 0,
       pesan: "Node pertama Tarnacoin hidup"
