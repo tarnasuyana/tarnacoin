@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarnacoin - Tambang Uji Coba</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;text-align:center;padding:20px}
+img{width:160px;border-radius:50%}
+button{background:#f5b301;border:0;padding:14px 28px;font-size:18px;border-radius:10px;font-weight:bold}
+#hasil{word-break:break-all;text-align:left;background:#222;padding:14px;border-radius:10px;margin-top:16px}
+</style>
+</head>
+<body>
+<img src="logo.webp" alt="Logo Tarnacoin">
+<h1>Tarnacoin (TRNA)</h1>
+<p>Versi uji coba. Koin di halaman ini belum koin asli.</p>
+<button id="tombol" onclick="tambang()">Mulai Menambang</button>
+<div id="hasil">Blok belum ditambang.</div>
+<script>
+let blok = 0;
+async function sha256(teks){
+  const data = new TextEncoder().encode(teks);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function tambang(){
+  const tombol = document.getElementById('tombol');
+  const hasil = document.getElementById('hasil');
+  tombol.disabled = true;
+  tombol.textContent = 'Menambang...';
+  let nonce = 0, hash = '';
+  const mulai = Date.now();
+  while(!hash.startsWith('000')){
+    nonce++;
+    hash = await sha256('Tarnacoin blok ' + blok + ' nonce ' + nonce);
+    if(nonce % 200 === 0){
+      hasil.textContent = 'Mencoba nonce ' + nonce + ' ...';
+      await new Promise(r=>setTimeout(r,0));
+    }
+  }
+  const detik = ((Date.now()-mulai)/1000).toFixed(1);
+  hasil.innerHTML = '<b>Blok ' + blok + ' ketemu!</b><br>' +
+    'Nonce: ' + nonce + '<br>Hash: ' + hash + '<br>' +
+    'Waktu: ' + detik + ' detik<br>Hadiah uji coba: 50 TRNA';
+  blok++;
+  tombol.disabled = false;
+  tombol.textContent = 'Tambang Blok Berikutnya';
+}
+</script>
+</body>
+</html>
