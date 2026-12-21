@@ -1,3 +1,4 @@
+![Logo Tarnacoin](logo.webp)
 
 # Tarnacoin (TRNA)
 
