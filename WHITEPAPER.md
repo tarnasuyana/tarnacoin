@@ -35,6 +35,16 @@ membayar layanan AI, memberi hadiah ke pengguna AI, dan
 menjadi alat tukar antar agen AI. Penambangnya manusia,
 penggunanya manusia dan AI.
 
+
+## Dompet dan kunci
+
+Tarnacoin memakai standar dunia BIP39 dengan daftar
+2.048 kata bahasa Inggris untuk kunci rahasia 12 kata.
+Dompet Tarnacoin bisa dipulihkan di aplikasi dompet
+standar mana pun. Kami tidak membuat standar kunci
+sendiri, karena keamanan pengguna lebih penting
+daripada gaya.
+
 ## Kejujuran
 
 Proyek ini tahap awal. Belum ada koin beredar, belum ada harga,
