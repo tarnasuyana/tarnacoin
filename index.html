@@ -9,20 +9,37 @@ body{font-family:sans-serif;background:#111;color:#eee;text-align:center;padding
 img{width:160px;border-radius:50%}
 button{background:#f5b301;border:0;padding:14px 28px;font-size:18px;border-radius:10px;font-weight:bold}
 button:disabled{background:#777}
+.kecil{padding:8px 16px;font-size:14px}
 #hasil{word-break:break-all;text-align:left;background:#222;padding:14px;border-radius:10px;margin-top:16px}
 .saldo{font-size:28px;color:#f5b301;font-weight:bold}
+#alamat{word-break:break-all;background:#222;padding:12px;border-radius:10px;margin:10px 0;color:#f5b301}
 </style>
 </head>
 <body>
 <img src="logo.webp" alt="Logo Tarnacoin">
 <h1>Tarnacoin (TRNA)</h1>
 <p>Versi uji coba. Koin di halaman ini belum koin asli.</p>
-<div>Saldo kamu</div>
+<div>Alamat dompet kamu</div>
+<div id="alamat"></div>
+<button class="kecil" onclick="salin()">Salin Alamat</button>
+<div style="margin-top:18px">Saldo kamu</div>
 <div class="saldo"><span id="saldo">0</span> TRNA</div>
 <p>Blok berikutnya: <span id="blokBerikut">0</span></p>
 <button id="tombol" onclick="tambang()">Mulai Menambang</button>
 <div id="hasil">Blok belum ditambang.</div>
 <script>
+let alamat = localStorage.getItem('trna_alamat');
+if(!alamat){
+  const acak = new Uint8Array(17);
+  crypto.getRandomValues(acak);
+  alamat = 'TRNA' + [...acak].map(b=>b.toString(16).padStart(2,'0')).join('');
+  localStorage.setItem('trna_alamat', alamat);
+}
+document.getElementById('alamat').textContent = alamat;
+function salin(){
+  navigator.clipboard.writeText(alamat);
+  alert('Alamat tersalin');
+}
 let saldo = Number(localStorage.getItem('trna_saldo') || 0);
 let blok = Number(localStorage.getItem('trna_blok') || 0);
 let hashSebelumnya = localStorage.getItem('trna_hash') || 'GENESIS';
@@ -45,7 +62,7 @@ async function tambang(){
   const mulai = Date.now();
   while(!hash.startsWith('0000')){
     nonce++;
-    hash = await sha256(hashSebelumnya + '|blok ' + blok + '|nonce ' + nonce);
+    hash = await sha256(hashSebelumnya + '|blok ' + blok + '|penambang ' + alamat + '|nonce ' + nonce);
     if(nonce % 500 === 0){
       hasil.textContent = 'Mencoba nonce ' + nonce + ' ...';
       await new Promise(r=>setTimeout(r,0));
@@ -53,6 +70,7 @@ async function tambang(){
   }
   const detik = ((Date.now()-mulai)/1000).toFixed(1);
   hasil.innerHTML = '<b>Blok ' + blok + ' ketemu!</b><br>' +
+    'Penambang: ' + alamat + '<br>' +
     'Nonce: ' + nonce + '<br>Hash: ' + hash + '<br>' +
     'Hash sebelumnya: ' + hashSebelumnya + '<br>' +
     'Waktu: ' + detik + ' detik<br>Hadiah uji coba: 50 TRNA';
