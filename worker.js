@@ -10,11 +10,70 @@ function json(obj) {
   });
 }
 
+const APP = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarnacoin Wallet</title>
+<style>
+body{font-family:sans-serif;background:#0b1020;color:#eee;margin:0;padding:20px}
+h1{color:#f5b301}
+input{width:100%;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #333;background:#161c33;color:#eee;box-sizing:border-box}
+button{width:100%;padding:14px;margin:6px 0;border:0;border-radius:8px;background:#f5b301;color:#111;font-weight:bold;font-size:16px}
+button.alt{background:#2a3357;color:#eee}
+pre{background:#161c33;padding:14px;border-radius:8px;white-space:pre-wrap;word-break:break-all}
+label{font-size:13px;color:#9aa3c7}
+</style>
+</head>
+<body>
+<h1>Tarnacoin</h1>
+<p>Testnet wallet. No real value.</p>
+<label>Your address</label>
+<input id="address" placeholder="TRNA...">
+<label>Your secret</label>
+<input id="secret" type="password" placeholder="Your secret">
+<button class="alt" onclick="createWallet()">Create new wallet</button>
+<button onclick="checkBalance()">Check balance</button>
+<button onclick="mine()">Mine a block (+50 TRNA)</button>
+<label>Send to address</label>
+<input id="to" placeholder="TRNA...">
+<label>Amount</label>
+<input id="amount" type="number" placeholder="10">
+<button onclick="send()">Send</button>
+<pre id="out">Ready.</pre>
+<script>
+const $ = id => document.getElementById(id);
+$("address").value = localStorage.getItem("trna_address") || "";
+$("secret").value = localStorage.getItem("trna_secret") || "";
+function save(){ localStorage.setItem("trna_address", $("address").value); localStorage.setItem("trna_secret", $("secret").value); }
+async function call(path){
+  $("out").textContent = "Loading...";
+  const r = await fetch(path);
+  const data = await r.json();
+  $("out").textContent = JSON.stringify(data, null, 2);
+  return data;
+}
+async function createWallet(){
+  const d = await call("/wallet/new");
+  if(d.address){ $("address").value = d.address; $("secret").value = d.secret; save(); }
+}
+function checkBalance(){ save(); call("/balance?address=" + encodeURIComponent($("address").value)); }
+function mine(){ save(); call("/mine?address=" + encodeURIComponent($("address").value)); }
+function send(){ save(); call("/send?from=" + encodeURIComponent($("address").value) + "&to=" + encodeURIComponent($("to").value) + "&amount=" + encodeURIComponent($("amount").value) + "&secret=" + encodeURIComponent($("secret").value)); }
+</script>
+</body>
+</html>`;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
     const q = url.searchParams;
+
+    if (path === "/app") {
+      return new Response(APP, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
 
     if (path === "/wallet/new") {
       const bytes = crypto.getRandomValues(new Uint8Array(20));
@@ -80,11 +139,12 @@ export default {
     return json({
       name: "Tarnacoin Node",
       symbol: "TRNA",
-      version: "0.3.0",
+      version: "0.4.0",
       network: "testnet",
       block_height: height,
       message: "The first Tarnacoin node is alive",
-      endpoints: ["/wallet/new", "/wallet/claim?address=YOUR_ADDRESS&secret=YOUR_SECRET", "/balance?address=YOUR_ADDRESS", "/mine?address=YOUR_ADDRESS", "/send?from=YOUR_ADDRESS&to=RECIPIENT&amount=10&secret=YOUR_SECRET"]
+      app: "/app",
+      endpoints: ["/wallet/new", "/balance?address=YOUR_ADDRESS", "/mine?address=YOUR_ADDRESS", "/send?from=YOUR_ADDRESS&to=RECIPIENT&amount=10&secret=YOUR_SECRET"]
     });
   }
 };
