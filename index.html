@@ -13,6 +13,7 @@ button:disabled{background:#777}
 #hasil{word-break:break-all;text-align:left;background:#222;padding:14px;border-radius:10px;margin-top:16px}
 .saldo{font-size:28px;color:#f5b301;font-weight:bold}
 #alamat{word-break:break-all;background:#222;padding:12px;border-radius:10px;margin:10px 0;color:#f5b301}
+#kunci{display:none;background:#3a1414;border:1px solid #a33;padding:14px;border-radius:10px;margin:10px 0;font-size:18px;line-height:1.8}
 </style>
 </head>
 <body>
@@ -22,12 +23,29 @@ button:disabled{background:#777}
 <div>Alamat dompet kamu</div>
 <div id="alamat"></div>
 <button class="kecil" onclick="salin()">Salin Alamat</button>
+<div style="margin-top:18px">Kunci rahasia 12 kata (latihan)</div>
+<div id="kunci"></div>
+<button class="kecil" onclick="lihatKunci()">Lihat / Sembunyikan Kunci</button>
+<p style="color:#f88">Jangan kirim 12 kata ini ke siapa pun.</p>
 <div style="margin-top:18px">Saldo kamu</div>
 <div class="saldo"><span id="saldo">0</span> TRNA</div>
 <p>Blok berikutnya: <span id="blokBerikut">0</span></p>
 <button id="tombol" onclick="tambang()">Mulai Menambang</button>
 <div id="hasil">Blok belum ditambang.</div>
 <script>
+const KATA = ['apel','api','awan','batu','bintang','bulan','bunga','burung','cahaya','danau','daun','emas','garam','gunung','hujan','ikan','jalan','jembatan','kayu','kertas','kopi','kuda','laut','lembah','matahari','mawar','meja','naga','ombak','padi','pasir','pelangi','perahu','pohon','pulau','ranting','roda','rumah','sawah','senja','sungai','tanah','tangga','taman','telur','tembok','tenda','terang','tinta','topi','udara','ular','ungu','waktu','warna','wilayah','yakin','zaman','angin','arena','asap','atap','awan2','badai'];
+let kunci = localStorage.getItem('trna_kunci');
+if(!kunci){
+  const acak = new Uint8Array(12);
+  crypto.getRandomValues(acak);
+  kunci = [...acak].map(b=>KATA[b % KATA.length]).join(' ');
+  localStorage.setItem('trna_kunci', kunci);
+}
+document.getElementById('kunci').textContent = kunci;
+function lihatKunci(){
+  const el = document.getElementById('kunci');
+  el.style.display = el.style.display === 'block' ? 'none' : 'block';
+}
 let alamat = localStorage.getItem('trna_alamat');
 if(!alamat){
   const acak = new Uint8Array(17);
