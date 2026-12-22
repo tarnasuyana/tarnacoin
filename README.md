@@ -5,6 +5,8 @@
 Koin AI desentralisasi yang ditambang dari browser.
 Tanpa ASIC. Tanpa premine. Tanpa jatah pembuat.
 
+⛏️ **Tambang sekarang:** https://tarna.ai.id/tambang
+
 ## Kenapa Tarnacoin dibuat
 
 Terlalu banyak orang menambang angka di aplikasi yang tidak pernah
@@ -27,9 +29,21 @@ diperiksa siapa pun.
 
 ## Status
 
-Tahap awal. Kode jaringan sedang dibangun.
-Belum ada koin yang beredar. Hati-hati penipuan yang memakai
-nama Tarnacoin.
+🟢 **Sudah jalan dan bisa dipakai.**
+
+- ⛏️ Penambangan dari browser HP sudah aktif di
+  https://tarna.ai.id/tambang
+- 👛 Setiap penambang punya wallet sendiri, login pakai Google
+- 💸 **Kirim TRNA ke sesama wallet sudah bisa.** Saldo pengirim
+  berkurang, saldo penerima bertambah, tercatat langsung di sistem
+- 📜 Riwayat transaksi bisa dilihat di halaman wallet
+
+Koin yang ditambang benar-benar milik penambang dan bisa dikirim
+ke penambang lain hari itu juga, sesuai janji awal Tarnacoin.
+
+Hati-hati penipuan yang memakai nama Tarnacoin. Tarnacoin tidak
+pernah meminta deposit, tidak menjual koin, dan tidak menjanjikan
+keuntungan. Satu-satunya alamat resmi: https://tarna.ai.id/tambang
 
 ## Lisensi
 
