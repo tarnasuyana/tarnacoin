@@ -10,6 +10,40 @@ function json(obj) {
   });
 }
 
+async function initDb(env) {
+  await env.DB_D1.batch([
+    env.DB_D1.prepare("CREATE TABLE IF NOT EXISTS wallets (address TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, secret_hash TEXT)"),
+    env.DB_D1.prepare("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+  ]);
+}
+
+async function getWallet(env, address) {
+  let row = await env.DB_D1.prepare("SELECT address, balance, secret_hash FROM wallets WHERE address = ?").bind(address).first();
+  if (row) return row;
+  const kvBalance = await env.DB.get("balance:" + address);
+  if (kvBalance === null) return null;
+  const kvSecret = await env.DB.get("secret:" + address);
+  await env.DB_D1.prepare("INSERT OR IGNORE INTO wallets (address, balance, secret_hash) VALUES (?, ?, ?)")
+    .bind(address, Number(kvBalance), kvSecret).run();
+  return { address, balance: Number(kvBalance), secret_hash: kvSecret };
+}
+
+async function getMeta(env, key, fallback) {
+  const row = await env.DB_D1.prepare("SELECT value FROM meta WHERE key = ?").bind(key).first();
+  if (row) return row.value;
+  const kv = await env.DB.get(key);
+  if (kv !== null) {
+    await env.DB_D1.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").bind(key, kv).run();
+    return kv;
+  }
+  return fallback;
+}
+
+async function setMeta(env, key, value) {
+  await env.DB_D1.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(key, String(value)).run();
+}
+
 const APP = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -70,6 +104,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const q = url.searchParams;
+    await initDb(env);
 
     if (path === "/app") {
       return new Response(APP, { headers: { "Content-Type": "text/html; charset=utf-8" } });
@@ -80,8 +115,8 @@ export default {
       const address = "TRNA" + [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
       const secretBytes = crypto.getRandomValues(new Uint8Array(16));
       const secret = [...secretBytes].map(b => b.toString(16).padStart(2, "0")).join("");
-      await env.DB.put("balance:" + address, "0");
-      await env.DB.put("secret:" + address, await sha256(secret));
+      await env.DB_D1.prepare("INSERT INTO wallets (address, balance, secret_hash) VALUES (?, 0, ?)")
+        .bind(address, await sha256(secret)).run();
       return json({ address, secret, balance: 0, warning: "Save BOTH. The secret is your password, never share it." });
     }
 
@@ -89,30 +124,32 @@ export default {
       const address = q.get("address") || "";
       const secret = q.get("secret") || "";
       if (secret.length < 8) return json({ error: "Secret must be at least 8 characters" });
-      if (await env.DB.get("balance:" + address) === null) return json({ error: "Wallet not found" });
-      if (await env.DB.get("secret:" + address) !== null) return json({ error: "Wallet already has a secret" });
-      await env.DB.put("secret:" + address, await sha256(secret));
+      const wallet = await getWallet(env, address);
+      if (!wallet) return json({ error: "Wallet not found" });
+      if (wallet.secret_hash !== null) return json({ error: "Wallet already has a secret" });
+      await env.DB_D1.prepare("UPDATE wallets SET secret_hash = ? WHERE address = ?")
+        .bind(await sha256(secret), address).run();
       return json({ message: "Wallet locked with your secret", address });
     }
 
     if (path === "/balance") {
       const address = q.get("address") || "";
-      const balance = await env.DB.get("balance:" + address);
-      if (balance === null) return json({ error: "Wallet not found" });
-      return json({ address, balance: Number(balance) });
+      const wallet = await getWallet(env, address);
+      if (!wallet) return json({ error: "Wallet not found" });
+      return json({ address, balance: Number(wallet.balance) });
     }
 
     if (path === "/mine") {
       const address = q.get("address") || "";
-      const balance = await env.DB.get("balance:" + address);
-      if (balance === null) return json({ error: "Wallet not found. Create one at /wallet/new" });
-      const height = Number(await env.DB.get("height") || "0") + 1;
-      const prevHash = await env.DB.get("last_hash") || "genesis";
+      const wallet = await getWallet(env, address);
+      if (!wallet) return json({ error: "Wallet not found. Create one at /wallet/new" });
+      const height = Number(await getMeta(env, "height", "0")) + 1;
+      const prevHash = await getMeta(env, "last_hash", "genesis");
       const reward = 50;
       const hash = await sha256(height + prevHash + address + Date.now());
-      await env.DB.put("height", String(height));
-      await env.DB.put("last_hash", hash);
-      await env.DB.put("balance:" + address, String(Number(balance) + reward));
+      await setMeta(env, "height", height);
+      await setMeta(env, "last_hash", hash);
+      await env.DB_D1.prepare("UPDATE wallets SET balance = balance + ? WHERE address = ?").bind(reward, address).run();
       return json({ message: "Block mined", block_height: height, reward, miner: address, hash, prev_hash: prevHash });
     }
 
@@ -122,25 +159,27 @@ export default {
       const amount = Number(q.get("amount") || "0");
       const secret = q.get("secret") || "";
       if (!(amount > 0)) return json({ error: "Amount must be greater than 0" });
-      const fromBal = await env.DB.get("balance:" + from);
-      const toBal = await env.DB.get("balance:" + to);
-      if (fromBal === null) return json({ error: "Sender wallet not found" });
-      if (toBal === null) return json({ error: "Recipient wallet not found" });
-      const stored = await env.DB.get("secret:" + from);
-      if (stored === null) return json({ error: "Sender wallet has no secret yet. Lock it at /wallet/claim" });
-      if (stored !== await sha256(secret)) return json({ error: "Wrong secret" });
-      if (Number(fromBal) < amount) return json({ error: "Insufficient balance" });
-      await env.DB.put("balance:" + from, String(Number(fromBal) - amount));
-      await env.DB.put("balance:" + to, String(Number(toBal) + amount));
-      return json({ message: "Sent", from, to, amount, your_new_balance: Number(fromBal) - amount });
+      const sender = await getWallet(env, from);
+      const recipient = await getWallet(env, to);
+      if (!sender) return json({ error: "Sender wallet not found" });
+      if (!recipient) return json({ error: "Recipient wallet not found" });
+      if (sender.secret_hash === null) return json({ error: "Sender wallet has no secret yet. Lock it at /wallet/claim" });
+      if (sender.secret_hash !== await sha256(secret)) return json({ error: "Wrong secret" });
+      if (Number(sender.balance) < amount) return json({ error: "Insufficient balance" });
+      await env.DB_D1.batch([
+        env.DB_D1.prepare("UPDATE wallets SET balance = balance - ? WHERE address = ?").bind(amount, from),
+        env.DB_D1.prepare("UPDATE wallets SET balance = balance + ? WHERE address = ?").bind(amount, to)
+      ]);
+      return json({ message: "Sent", from, to, amount, your_new_balance: Number(sender.balance) - amount });
     }
 
-    const height = Number(await env.DB.get("height") || "0");
+    const height = Number(await getMeta(env, "height", "0"));
     return json({
       name: "Tarnacoin Node",
       symbol: "TRNA",
-      version: "0.4.0",
+      version: "0.5.0",
       network: "testnet",
+      storage: "D1",
       block_height: height,
       message: "The first Tarnacoin node is alive",
       app: "/app",
