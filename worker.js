@@ -106,7 +106,7 @@ export default {
     const q = url.searchParams;
     await initDb(env);
 
-    if (path === "/app") {
+    if (path === "/" || path === "/app") {
       return new Response(APP, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
 
