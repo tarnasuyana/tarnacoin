@@ -45,56 +45,101 @@ async function setMeta(env, key, value) {
 }
 
 const APP = `<!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tarnacoin Wallet</title>
+<title>Tarnacoin - Tambang Uji Coba</title>
 <style>
-body{font-family:sans-serif;background:#0b1020;color:#eee;margin:0;padding:20px}
-h1{color:#f5b301}
-input{width:100%;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #333;background:#161c33;color:#eee;box-sizing:border-box}
-button{width:100%;padding:14px;margin:6px 0;border:0;border-radius:8px;background:#f5b301;color:#111;font-weight:bold;font-size:16px}
-button.alt{background:#2a3357;color:#eee}
-pre{background:#161c33;padding:14px;border-radius:8px;white-space:pre-wrap;word-break:break-all}
-label{font-size:13px;color:#9aa3c7}
+body{font-family:sans-serif;background:#111;color:#eee;text-align:center;padding:20px}
+.logo{width:120px;height:120px;border-radius:50%;background:#f5b301;color:#111;font-size:28px;font-weight:bold;display:flex;align-items:center;justify-content:center;margin:0 auto}
+button{background:#f5b301;border:0;padding:14px 28px;font-size:18px;border-radius:10px;font-weight:bold;color:#111}
+button:disabled{background:#777}
+.kecil{padding:8px 16px;font-size:14px}
+input{width:90%;padding:12px;margin:6px 0;border-radius:10px;border:0;font-size:16px;box-sizing:border-box}
+#hasil,#riwayat{word-break:break-all;text-align:left;background:#222;padding:14px;border-radius:10px;margin-top:16px}
+.saldo{font-size:28px;color:#f5b301;font-weight:bold}
+#alamat{word-break:break-all;background:#222;padding:12px;border-radius:10px;margin:10px 0;color:#f5b301}
+#kunci{display:none;background:#3a1414;border:1px solid #a33;padding:14px;border-radius:10px;margin:10px 0;word-break:break-all}
 </style>
 </head>
 <body>
-<h1>Tarnacoin</h1>
-<p>Testnet wallet. No real value.</p>
-<label>Your address</label>
-<input id="address" placeholder="TRNA...">
-<label>Your secret</label>
-<input id="secret" type="password" placeholder="Your secret">
-<button class="alt" onclick="createWallet()">Create new wallet</button>
-<button onclick="checkBalance()">Check balance</button>
-<button onclick="mine()">Mine a block (+50 TRNA)</button>
-<label>Send to address</label>
-<input id="to" placeholder="TRNA...">
-<label>Amount</label>
-<input id="amount" type="number" placeholder="10">
-<button onclick="send()">Send</button>
-<pre id="out">Ready.</pre>
+<div class="logo">TRNA</div>
+<h1>Tarnacoin (TRNA)</h1>
+<p>Versi uji coba. Koin di halaman ini belum koin asli.</p>
+<div>Alamat dompet kamu</div>
+<div id="alamat">Memuat...</div>
+<button class="kecil" onclick="salin()">Salin Alamat</button>
+<div style="margin-top:18px">Kunci rahasia kamu</div>
+<div id="kunci"></div>
+<button class="kecil" onclick="lihatKunci()">Lihat / Sembunyikan Kunci</button>
+<p style="color:#f88">Jangan kirim kunci ini ke siapa pun.</p>
+<div style="margin-top:18px">Saldo kamu</div>
+<div class="saldo"><span id="saldo">0</span> TRNA</div>
+<p>Tinggi blok: <span id="blok">0</span></p>
+<button id="tombol" onclick="tambang()">Mulai Menambang</button>
+<div id="hasil">Blok belum ditambang.</div>
+<h2>Kirim TRNA</h2>
+<input id="tujuan" placeholder="Alamat tujuan TRNA...">
+<input id="jumlah" type="number" placeholder="Jumlah TRNA">
+<br>
+<button class="kecil" onclick="kirim()">Kirim</button>
+<div id="riwayat">Belum ada kiriman.</div>
 <script>
-const $ = id => document.getElementById(id);
-$("address").value = localStorage.getItem("trna_address") || "";
-$("secret").value = localStorage.getItem("trna_secret") || "";
-function save(){ localStorage.setItem("trna_address", $("address").value); localStorage.setItem("trna_secret", $("secret").value); }
-async function call(path){
-  $("out").textContent = "Loading...";
-  const r = await fetch(path);
-  const data = await r.json();
-  $("out").textContent = JSON.stringify(data, null, 2);
-  return data;
+let alamat = localStorage.getItem("trna_address") || "";
+let kunci = localStorage.getItem("trna_secret") || "";
+async function muat(){
+  if(!alamat){
+    const r = await fetch("/wallet/new");
+    const d = await r.json();
+    alamat = d.address; kunci = d.secret;
+    localStorage.setItem("trna_address", alamat);
+    localStorage.setItem("trna_secret", kunci);
+  }
+  document.getElementById("alamat").textContent = alamat;
+  document.getElementById("kunci").textContent = kunci || "(dompet lama, kunci tersimpan di tempat lain)";
+  await segarkan();
 }
-async function createWallet(){
-  const d = await call("/wallet/new");
-  if(d.address){ $("address").value = d.address; $("secret").value = d.secret; save(); }
+async function segarkan(){
+  const r = await fetch("/balance?address=" + encodeURIComponent(alamat));
+  const d = await r.json();
+  if(d.balance !== undefined) document.getElementById("saldo").textContent = d.balance;
+  const r2 = await fetch("/info");
+  const d2 = await r2.json();
+  document.getElementById("blok").textContent = d2.block_height;
 }
-function checkBalance(){ save(); call("/balance?address=" + encodeURIComponent($("address").value)); }
-function mine(){ save(); call("/mine?address=" + encodeURIComponent($("address").value)); }
-function send(){ save(); call("/send?from=" + encodeURIComponent($("address").value) + "&to=" + encodeURIComponent($("to").value) + "&amount=" + encodeURIComponent($("amount").value) + "&secret=" + encodeURIComponent($("secret").value)); }
+function salin(){ navigator.clipboard.writeText(alamat); alert("Alamat tersalin"); }
+function lihatKunci(){
+  const el = document.getElementById("kunci");
+  el.style.display = el.style.display === "block" ? "none" : "block";
+}
+async function tambang(){
+  const tombol = document.getElementById("tombol");
+  const hasil = document.getElementById("hasil");
+  tombol.disabled = true;
+  tombol.textContent = "Menambang...";
+  const r = await fetch("/mine?address=" + encodeURIComponent(alamat));
+  const d = await r.json();
+  if(d.error){ hasil.textContent = d.error; }
+  else{
+    hasil.innerHTML = "<b>Blok " + d.block_height + " ketemu!</b><br>Penambang: " + d.miner + "<br>Hash: " + d.hash + "<br>Hash sebelumnya: " + d.prev_hash + "<br>Hadiah uji coba: " + d.reward + " TRNA";
+  }
+  await segarkan();
+  tombol.disabled = false;
+  tombol.textContent = "Tambang Blok Berikutnya";
+}
+async function kirim(){
+  const tujuan = document.getElementById("tujuan").value.trim();
+  const jumlah = Number(document.getElementById("jumlah").value);
+  if(!tujuan.startsWith("TRNA")){ alert("Alamat tujuan harus diawali TRNA"); return; }
+  if(!(jumlah > 0)){ alert("Jumlah harus lebih dari 0"); return; }
+  const r = await fetch("/send?from=" + encodeURIComponent(alamat) + "&to=" + encodeURIComponent(tujuan) + "&amount=" + encodeURIComponent(jumlah) + "&secret=" + encodeURIComponent(kunci));
+  const d = await r.json();
+  if(d.error){ alert(d.error); return; }
+  document.getElementById("riwayat").textContent = "Kirim " + d.amount + " TRNA ke " + d.to + ". Saldo baru: " + d.your_new_balance + " TRNA";
+  await segarkan();
+}
+muat();
 </script>
 </body>
 </html>`;
@@ -177,7 +222,7 @@ export default {
     return json({
       name: "Tarnacoin Node",
       symbol: "TRNA",
-      version: "0.5.0",
+      version: "0.6.0",
       network: "testnet",
       storage: "D1",
       block_height: height,
