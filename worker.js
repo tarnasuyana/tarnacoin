@@ -59,17 +59,20 @@ async function distributeEpoch(env, epoch) {
   const issued = Number(await env.DB.get("issued") || "0");
   let reward = blockReward(height - 1);
   if (issued + reward > MAX_SUPPLY) reward = Math.max(0, MAX_SUPPLY - issued);
-  const share = reward / eligible.length;
+  const share = (reward * 0.95) / eligible.length;
+  const bonus = reward * 0.05;
+  const winner = eligible[Math.floor(Math.random() * eligible.length)].address;
   const now = Date.now();
   await env.DB.put("height", String(height));
   await env.DB.put("issued", String(issued + reward));
   await env.DB.put("last_hash", await sha256(height + epoch + eligible.map(m => m.address).join(",")));
   for (const miner of eligible) {
+    const dapat = share + (miner.address === winner ? bonus : 0);
     const bal = Number(await env.DB.get("balance:" + miner.address) || "0");
-    await env.DB.put("balance:" + miner.address, String(bal + share));
-    await addHistory(env, miner.address, { type: "Mining blok #" + height + " (" + eligible.length + " penambang)", amount: share, counterpart: "", time: now });
+    await env.DB.put("balance:" + miner.address, String(bal + dapat));
+    await addHistory(env, miner.address, { type: "Mining blok #" + height + " (" + eligible.length + " penambang)" + (miner.address === winner ? " 🎉 Menang undian 5%" : ""), amount: dapat, counterpart: "", time: now });
   }
-  return { message: "Block distributed", block_height: height, reward, miners: eligible.length, share, eligible: eligible.map(m => m.address) };
+  return { message: "Block distributed", block_height: height, reward, miners: eligible.length, share, bonus, winner, eligible: eligible.map(m => m.address) };
 }
 const APP = `<!DOCTYPE html>
 <html lang="id"><head><meta charset="utf-8">
@@ -102,7 +105,7 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid #444;backgroun
 .walletItem{border-top:1px solid #333;padding:10px 0}
 .warning{display:none;background:#7f1d1d;border:1px solid #f87171;color:#fecaca;border-radius:10px;padding:12px;margin:10px 0;font-weight:bold}
 </style></head><body>
-<h2>⛏️ Tarnacoin <span class="small">v1.3</span></h2>
+<h2>⛏️ Tarnacoin <span class="small">v1.4</span></h2>
 <div class="small" style="text-align:center">Koin adil untuk semua HP • Supply 21 juta • Tanpa VGA</div>
 <div class="card">
 <div class="small">Alamat wallet</div>
@@ -118,9 +121,9 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid #444;backgroun
 <div class="warning" id="mineWarning">⚠️ Anda sedang menambang! Jangan tutup tab ini, nanti koin tidak masuk.</div>
 <button id="mineBtn" onclick="toggleMine()">▶️ Mulai mining</button>
 <div class="barWrap"><div class="bar" id="mineBar"></div></div>
-<div class="small" id="mineStats">1 blok tiap 1 menit, reward dibagi rata ke penambang yang hadir minimal 40 detik. HP dan GPU sama rata.</div>
+<div class="small" id="mineStats">1 blok tiap 1 menit, 95% reward dibagi rata ke penambang yang hadir minimal 40 detik, 5% diundi ke satu penambang. HP dan GPU sama rata.</div>
 <div class="small" id="mineHash"></div>
-<div>Estimasi bagianmu blok ini: <b><span id="pending">0</span> TRNA</b></div>
+<div>Estimasi bagianmu blok ini: <b><span id="pending">0</span> TRNA</b> <span class="small">+ peluang undian 5%</span></div>
 <div class="small" id="mineMsg"></div>
 </div>
 <div class="card">
@@ -258,8 +261,8 @@ async function loadChain(){
     const d = await call("/chain");
     el("chainInfo").textContent = "Blok #" + d.block_height + " • Reward blok: " + d.block_reward + " TRNA • Tercetak: " + d.issued + " / 21.000.000 • Halving berikutnya di blok " + d.next_halving;
     if(mining){
-      el("pending").textContent = d.miners > 0 ? (d.block_reward / d.miners).toFixed(4) : d.block_reward;
-      el("mineStats").textContent = "Penambang blok ini: " + d.miners + " • Blok selesai dalam " + d.seconds_left + " detik • Hashrate semua sama rata";
+      el("pending").textContent = d.miners > 0 ? (d.block_reward * 0.95 / d.miners).toFixed(4) : (d.block_reward * 0.95);
+      el("mineStats").textContent = "Penambang blok ini: " + d.miners + " • Blok selesai dalam " + d.seconds_left + " detik • 95% dibagi rata, 5% diundi";
     }
   } catch(e) {}
 }
@@ -330,7 +333,7 @@ async function finishEpoch(){
   const epochLama = myEpoch;
   const d = await call("/mine/claim?address=" + encodeURIComponent(address) + "&secret=" + encodeURIComponent(secret) + "&epoch=" + epochLama);
   if(d.error) el("mineMsg").textContent = d.error;
-  else el("mineMsg").textContent = "Blok #" + d.block_height + " selesai, kamu dapat " + d.your_share + " TRNA dari " + d.miners + " penambang.";
+  else el("mineMsg").textContent = "Blok #" + d.block_height + " selesai, kamu dapat " + d.your_share + " TRNA dari " + d.miners + " penambang." + (d.winner === address ? " 🎉 Kamu menang undian 5%!" : "");
   checkBalance();
   if(mining) await joinEpoch();
   claiming = false;
@@ -411,7 +414,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const q = url.searchParams;
-    env = { ...env, DB: wrapDB(env.DB) };
+    env = { ...env, RAWDB: env.DB, DB: wrapDB(env.DB) };
     if (path === "/app" || path === "/") {
       return new Response(APP, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
@@ -499,7 +502,7 @@ export default {
       if (!(await checkSecret(env, address, secret))) return json({ error: "Wrong secret" });
       const d = await distributeEpoch(env, epoch);
       if (d.error) return json(d);
-      return json({ ...d, your_share: d.eligible.includes(address) ? d.share : 0 });
+      return json({ ...d, your_share: d.eligible.includes(address) ? d.share + (d.winner === address ? d.bonus : 0) : 0 });
     }
     if (path === "/send") {
       const from = q.get("from") || "";
@@ -525,7 +528,30 @@ export default {
       await addHistory(env, to, { type: "Terima", amount: amount, counterpart: "dari " + from, time: now });
       return json({ message: "Sent", from, to, amount, your_new_balance: Number(fromBal) - amount });
     }
+    if (path === "/admin") {
+      return new Response(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Admin Tarnacoin</title></head>
+<body style="font-family:system-ui;background:#111;color:#eee;padding:16px;max-width:480px;margin:auto">
+<h2>🧹 Admin Tarnacoin</h2>
+<p>Menghapus data penambang dan tanda reward yang umurnya lewat 7 hari. Saldo, secret, dan riwayat tidak disentuh.</p>
+<input id="key" type="password" placeholder="Kunci admin" style="width:100%;padding:12px;border-radius:10px;border:1px solid #444;background:#222;color:#eee">
+<button onclick="bersih()" style="background:#f5b301;border:0;border-radius:10px;padding:12px 18px;font-weight:bold;margin-top:10px">Bersihkan data lama</button>
+<pre id="hasil"></pre>
+<script>
+async function bersih(){
+  const r = await fetch("/admin/cleanup?key=" + encodeURIComponent(document.getElementById("key").value));
+  document.getElementById("hasil").textContent = JSON.stringify(await r.json(), null, 2);
+}
+</script></body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+    }
+    if (path === "/admin/cleanup") {
+      if (!env.ADMIN_KEY || q.get("key") !== env.ADMIN_KEY) return json({ error: "Kunci admin salah" });
+      const batas = Math.floor(Date.now() / (BLOCK_SECONDS * 1000)) - 10080;
+      const hasil = await env.RAWDB.prepare(
+        "DELETE FROM kv WHERE (k LIKE 'miners:%' OR k LIKE 'distributed:%') AND CAST(substr(k, instr(k, ':') + 1) AS INTEGER) < ?"
+      ).bind(batas).run();
+      return json({ message: "Bersih-bersih selesai", baris_terhapus: hasil.meta.changes, batas_epoch: batas });
+    }
     const height = Number(await env.DB.get("height") || "0");
-    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.3.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
+    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.4.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
   }
 };
