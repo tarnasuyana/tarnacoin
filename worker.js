@@ -1,234 +1,531 @@
+function wrapDB(d1) {
+  return {
+    async get(k) {
+      const r = await d1.prepare("SELECT v FROM kv WHERE k = ?").bind(k).first();
+      return r ? r.v : null;
+    },
+    async put(k, v) {
+      await d1.prepare("INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, String(v)).run();
+    }
+  };
+}
 async function sha256(text) {
   const data = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-
 function json(obj) {
   return new Response(JSON.stringify(obj, null, 2), {
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" }
   });
 }
-
-async function initDb(env) {
-  await env.DB_D1.batch([
-    env.DB_D1.prepare("CREATE TABLE IF NOT EXISTS wallets (address TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, secret_hash TEXT)"),
-    env.DB_D1.prepare("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-  ]);
+async function addHistory(env, address, item) {
+  const key = "history:" + address;
+  let list = [];
+  try { list = JSON.parse(await env.DB.get(key) || "[]"); } catch (e) { list = []; }
+  list.unshift(item);
+  await env.DB.put(key, JSON.stringify(list.slice(0, 50)));
 }
-
-async function getWallet(env, address) {
-  let row = await env.DB_D1.prepare("SELECT address, balance, secret_hash FROM wallets WHERE address = ?").bind(address).first();
-  if (row) return row;
-  const kvBalance = await env.DB.get("balance:" + address);
-  if (kvBalance === null) return null;
-  const kvSecret = await env.DB.get("secret:" + address);
-  await env.DB_D1.prepare("INSERT OR IGNORE INTO wallets (address, balance, secret_hash) VALUES (?, ?, ?)")
-    .bind(address, Number(kvBalance), kvSecret).run();
-  return { address, balance: Number(kvBalance), secret_hash: kvSecret };
+const BLOCK_SECONDS = 60;
+const INITIAL_REWARD = 1;
+const HALVING_INTERVAL = 10500000;
+const MAX_SUPPLY = 21000000;
+const MIN_PRESENCE_MS = 40000;
+function blockReward(height) {
+  const halvings = Math.floor(height / HALVING_INTERVAL);
+  if (halvings >= 33) return 0;
+  return INITIAL_REWARD / Math.pow(2, halvings);
 }
-
-async function getMeta(env, key, fallback) {
-  const row = await env.DB_D1.prepare("SELECT value FROM meta WHERE key = ?").bind(key).first();
-  if (row) return row.value;
-  const kv = await env.DB.get(key);
-  if (kv !== null) {
-    await env.DB_D1.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").bind(key, kv).run();
-    return kv;
+async function checkSecret(env, address, secret) {
+  const stored = await env.DB.get("secret:" + address);
+  if (stored === null) return false;
+  return stored === await sha256(secret);
+}
+async function getMiners(env, epoch) {
+  let list = [];
+  try { list = JSON.parse(await env.DB.get("miners:" + epoch) || "[]"); } catch (e) { list = []; }
+  return list.map(m => typeof m === "string" ? { address: m, joined: epoch * BLOCK_SECONDS * 1000, last: epoch * BLOCK_SECONDS * 1000 } : m);
+}
+async function distributeEpoch(env, epoch) {
+  const currentEpoch = Math.floor(Date.now() / (BLOCK_SECONDS * 1000));
+  if (epoch >= currentEpoch) return { error: "Blok belum selesai" };
+  if (await env.DB.get("distributed:" + epoch) !== null) return { error: "Reward blok ini sudah dibagikan" };
+  const miners = await getMiners(env, epoch);
+  const epochEnd = (epoch + 1) * BLOCK_SECONDS * 1000;
+  const eligible = miners.filter(m => (m.last - m.joined) >= MIN_PRESENCE_MS && m.last >= epochEnd - 15000);
+  await env.DB.put("distributed:" + epoch, "1");
+  if (!eligible.length) return { error: "Tidak ada penambang yang hadir cukup lama di blok ini", miners: 0 };
+  const height = Number(await env.DB.get("height") || "0") + 1;
+  const issued = Number(await env.DB.get("issued") || "0");
+  let reward = blockReward(height - 1);
+  if (issued + reward > MAX_SUPPLY) reward = Math.max(0, MAX_SUPPLY - issued);
+  const share = reward / eligible.length;
+  const now = Date.now();
+  await env.DB.put("height", String(height));
+  await env.DB.put("issued", String(issued + reward));
+  await env.DB.put("last_hash", await sha256(height + epoch + eligible.map(m => m.address).join(",")));
+  for (const miner of eligible) {
+    const bal = Number(await env.DB.get("balance:" + miner.address) || "0");
+    await env.DB.put("balance:" + miner.address, String(bal + share));
+    await addHistory(env, miner.address, { type: "Mining blok #" + height + " (" + eligible.length + " penambang)", amount: share, counterpart: "", time: now });
   }
-  return fallback;
+  return { message: "Block distributed", block_height: height, reward, miners: eligible.length, share, eligible: eligible.map(m => m.address) };
 }
-
-async function setMeta(env, key, value) {
-  await env.DB_D1.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-    .bind(key, String(value)).run();
-}
-
 const APP = `<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="UTF-8">
+<html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tarnacoin - Tambang Uji Coba</title>
+<title>Tarnacoin</title>
+<meta name="description" content="Koin adil untuk semua HP. Mining tanpa VGA, reward dibagi rata, supply 21 juta.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tarnacoin">
+<meta property="og:title" content="⛏️ Tarnacoin (TRNA)">
+<meta property="og:description" content="Koin adil untuk semua HP. Klik Mulai Mining, tunggu 1 menit, koinnya masuk. Tanpa VGA.">
+<meta property="og:url" content="https://green-bar-6fec.tarnasuyana1.workers.dev/">
+<meta name="theme-color" content="#f5b301">
 <style>
-body{font-family:sans-serif;background:#111;color:#eee;text-align:center;padding:20px}
-.logo{width:120px;height:120px;border-radius:50%;background:#f5b301;color:#111;font-size:28px;font-weight:bold;display:flex;align-items:center;justify-content:center;margin:0 auto}
-button{background:#f5b301;border:0;padding:14px 28px;font-size:18px;border-radius:10px;font-weight:bold;color:#111}
-button:disabled{background:#777}
-.kecil{padding:8px 16px;font-size:14px}
-input{width:90%;padding:12px;margin:6px 0;border-radius:10px;border:0;font-size:16px;box-sizing:border-box}
-#hasil,#riwayat{word-break:break-all;text-align:left;background:#222;padding:14px;border-radius:10px;margin-top:16px}
-.saldo{font-size:28px;color:#f5b301;font-weight:bold}
-#alamat{word-break:break-all;background:#222;padding:12px;border-radius:10px;margin:10px 0;color:#f5b301}
-#kunci{display:none;background:#3a1414;border:1px solid #a33;padding:14px;border-radius:10px;margin:10px 0;word-break:break-all}
-</style>
-</head>
-<body>
-<div class="logo">TRNA</div>
-<h1>Tarnacoin (TRNA)</h1>
-<p>Versi uji coba. Koin di halaman ini belum koin asli.</p>
-<div>Alamat dompet kamu</div>
-<div id="alamat">Memuat...</div>
-<button class="kecil" onclick="salin()">Salin Alamat</button>
-<div style="margin-top:18px">Kunci rahasia kamu</div>
-<div id="kunci"></div>
-<button class="kecil" onclick="lihatKunci()">Lihat / Sembunyikan Kunci</button>
-<p style="color:#f88">Jangan kirim kunci ini ke siapa pun.</p>
-<div style="margin-top:18px">Saldo kamu</div>
-<div class="saldo"><span id="saldo">0</span> TRNA</div>
-<p>Tinggi blok: <span id="blok">0</span></p>
-<button id="tombol" onclick="tambang()">Mulai Menambang</button>
-<div id="hasil">Blok belum ditambang.</div>
-<h2>Kirim TRNA</h2>
-<input id="tujuan" placeholder="Alamat tujuan TRNA...">
-<input id="jumlah" type="number" placeholder="Jumlah TRNA">
-<br>
-<button class="kecil" onclick="kirim()">Kirim</button>
-<div id="riwayat">Belum ada kiriman.</div>
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;background:radial-gradient(circle at top,#2a2103,#111 60%);color:#eee;margin:0;padding:16px;max-width:560px;margin-left:auto;margin-right:auto}
+h2{text-align:center;font-size:30px;margin:10px 0 2px;color:#f5b301}
+h3{margin:4px 0 10px}
+.card{background:rgba(29,29,29,.92);border:1px solid #333;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+button{background:linear-gradient(180deg,#ffd34d,#f5b301);color:#111;border:0;border-radius:10px;padding:12px 18px;font-weight:bold;cursor:pointer;margin:4px 4px 4px 0}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.5}
+button.ghost{background:#333;color:#eee}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid #444;background:#222;color:#eee;margin:6px 0}
+.small{color:#aaa;font-size:13px;word-break:break-all}
+.big{font-size:34px;font-weight:bold;color:#f5b301;margin:8px 0}
+.tx{border-top:1px solid #333;padding:8px 0;font-size:14px}
+.plus{color:#4ade80}.minus{color:#f87171}
+.barWrap{background:#333;border-radius:10px;height:18px;overflow:hidden;margin:8px 0}
+.bar{background:linear-gradient(90deg,#b97e00,#ffd34d);height:100%;width:0%;transition:width .25s}
+.walletItem{border-top:1px solid #333;padding:10px 0}
+.warning{display:none;background:#7f1d1d;border:1px solid #f87171;color:#fecaca;border-radius:10px;padding:12px;margin:10px 0;font-weight:bold}
+</style></head><body>
+<h2>⛏️ Tarnacoin <span class="small">v1.3</span></h2>
+<div class="small" style="text-align:center">Koin adil untuk semua HP • Supply 21 juta • Tanpa VGA</div>
+<div class="card">
+<div class="small">Alamat wallet</div>
+<div class="small" id="addr">-</div>
+<button onclick="copyAddr()">Copy alamat</button>
+<div class="big"><span id="bal">0</span> TRNA</div>
+<button id="refreshBtn" onclick="checkBalance(true)">Refresh saldo</button>
+<div class="small" id="updated"></div>
+</div>
+<div class="card">
+<h3>Mining adil</h3>
+<div class="small" id="chainInfo">Memuat data blok...</div>
+<div class="warning" id="mineWarning">⚠️ Anda sedang menambang! Jangan tutup tab ini, nanti koin tidak masuk.</div>
+<button id="mineBtn" onclick="toggleMine()">▶️ Mulai mining</button>
+<div class="barWrap"><div class="bar" id="mineBar"></div></div>
+<div class="small" id="mineStats">1 blok tiap 1 menit, reward dibagi rata ke penambang yang hadir minimal 40 detik. HP dan GPU sama rata.</div>
+<div class="small" id="mineHash"></div>
+<div>Estimasi bagianmu blok ini: <b><span id="pending">0</span> TRNA</b></div>
+<div class="small" id="mineMsg"></div>
+</div>
+<div class="card">
+<h3>Kirim</h3>
+<label>Alamat tujuan</label>
+<input id="to" placeholder="TRNA...">
+<label>Jumlah</label>
+<input id="amount" type="number" placeholder="10">
+<button onclick="send()">Kirim</button>
+<div class="small">Transaksi langsung masuk setelah terkirim.</div>
+</div>
+<div class="card">
+<h3>Riwayat transaksi</h3>
+<div id="history"><div class="small">Belum ada transaksi</div></div>
+</div>
+<div class="card">
+<h3>Daftar wallet di perangkat ini</h3>
+<div id="walletList"></div>
+<button class="ghost" onclick="renameCurrent()">✏️ Kasih nama wallet ini</button>
+</div>
+<div class="card">
+<h3>Wallet</h3>
+<button onclick="showSecret()">Lihat Secret</button>
+<button onclick="copySecret()">Copy secret</button>
+<button onclick="hideSecret()">Sembunyikan secret</button>
+<div class="small" id="secretBox"></div>
+<label>Import wallet (alamat)</label>
+<input id="impAddr" placeholder="TRNA...">
+<label>Import wallet (secret)</label>
+<input id="impSecret" placeholder="secret">
+<button onclick="importWallet()">Import</button>
+<button onclick="newWallet()">Buat wallet baru</button>
+</div>
 <script>
-let alamat = localStorage.getItem("trna_address") || "";
-let kunci = localStorage.getItem("trna_secret") || "";
-async function muat(){
-  if(!alamat){
-    const r = await fetch("/wallet/new");
-    const d = await r.json();
-    alamat = d.address; kunci = d.secret;
-    localStorage.setItem("trna_address", alamat);
-    localStorage.setItem("trna_secret", kunci);
+let address = localStorage.getItem("trna_address") || "";
+let secret = localStorage.getItem("trna_secret") || "";
+function el(id){ return document.getElementById(id); }
+function randHex(n){
+  const a = new Uint8Array(n); crypto.getRandomValues(a);
+  return [...a].map(b => b.toString(16).padStart(2,"0")).join("");
+}
+async function call(path){
+  const sep = path.indexOf("?") >= 0 ? "&" : "?";
+  const r = await fetch(path + sep + "_=" + Date.now(), { cache: "no-store" });
+  return await r.json();
+}
+function loadWallets(){
+  try { return JSON.parse(localStorage.getItem("trna_wallets") || "[]"); } catch(e){ return []; }
+}
+function rememberWallet(name){
+  let list = loadWallets();
+  let found = list.find(function(w){ return w.address === address; });
+  if(found){ found.secret = secret; if(name) found.name = name; }
+  else list.push({ name: name || ("Wallet " + (list.length + 1)), address: address, secret: secret });
+  localStorage.setItem("trna_wallets", JSON.stringify(list));
+  renderWallets();
+}
+function renderWallets(){
+  const list = loadWallets();
+  if(!list.length){ el("walletList").innerHTML = '<div class="small">Belum ada wallet tersimpan</div>'; return; }
+  el("walletList").innerHTML = list.map(function(w, i){
+    const aktif = w.address === address ? ' <span class="plus">● aktif</span>' : "";
+    const pendek = w.address.slice(0, 12) + "..." + w.address.slice(-6);
+    return '<div class="walletItem"><b>' + w.name + '</b>' + aktif +
+      '<div class="small">' + pendek + '</div>' +
+      '<button class="ghost" onclick="switchWallet(' + i + ')">Pakai</button>' +
+      '<button class="ghost" onclick="copyText(\\'' + w.address + '\\')">Copy alamat</button>' +
+      '<button class="ghost" onclick="deleteWallet(' + i + ')">Hapus</button></div>';
+  }).join("");
+}
+async function switchWallet(i){
+  if(mining) await stopMine();
+  const w = loadWallets()[i];
+  if(!w) return;
+  address = w.address; secret = w.secret;
+  localStorage.setItem("trna_address", address);
+  localStorage.setItem("trna_secret", secret);
+  el("addr").textContent = address;
+  hideSecret();
+  await claim();
+  renderWallets();
+  checkBalance();
+  alert("Sekarang pakai " + w.name);
+}
+function deleteWallet(i){
+  let list = loadWallets();
+  const w = list[i];
+  if(!w) return;
+  if(w.address === address){ alert("Wallet yang lagi aktif tidak bisa dihapus dari daftar"); return; }
+  if(!confirm("Hapus " + w.name + " dari daftar perangkat ini? Saldonya tetap ada, tapi butuh secret buat import lagi.")) return;
+  list.splice(i, 1);
+  localStorage.setItem("trna_wallets", JSON.stringify(list));
+  renderWallets();
+}
+function renameCurrent(){
+  const nama = prompt("Nama wallet ini:", "");
+  if(nama) rememberWallet(nama.trim());
+}
+function copyText(t){
+  navigator.clipboard.writeText(t);
+  alert("Alamat tersalin");
+}
+async function ensureWallet(){
+  if(!address || !secret){
+    address = "TRNA" + randHex(20);
+    secret = randHex(32);
+    localStorage.setItem("trna_address", address);
+    localStorage.setItem("trna_secret", secret);
   }
-  document.getElementById("alamat").textContent = alamat;
-  document.getElementById("kunci").textContent = kunci || "(dompet lama, kunci tersimpan di tempat lain)";
-  await segarkan();
+  el("addr").textContent = address;
+  await claim();
+  rememberWallet();
 }
-async function segarkan(){
-  const r = await fetch("/balance?address=" + encodeURIComponent(alamat));
-  const d = await r.json();
-  if(d.balance !== undefined) document.getElementById("saldo").textContent = d.balance;
-  const r2 = await fetch("/info");
-  const d2 = await r2.json();
-  document.getElementById("blok").textContent = d2.block_height;
+async function claim(){
+  return await call("/wallet/claim?address=" + encodeURIComponent(address) + "&secret=" + encodeURIComponent(secret));
 }
-function salin(){ navigator.clipboard.writeText(alamat); alert("Alamat tersalin"); }
-function lihatKunci(){
-  const el = document.getElementById("kunci");
-  el.style.display = el.style.display === "block" ? "none" : "block";
-}
-async function tambang(){
-  const tombol = document.getElementById("tombol");
-  const hasil = document.getElementById("hasil");
-  tombol.disabled = true;
-  tombol.textContent = "Menambang...";
-  const r = await fetch("/mine?address=" + encodeURIComponent(alamat));
-  const d = await r.json();
-  if(d.error){ hasil.textContent = d.error; }
-  else{
-    hasil.innerHTML = "<b>Blok " + d.block_height + " ketemu!</b><br>Penambang: " + d.miner + "<br>Hash: " + d.hash + "<br>Hash sebelumnya: " + d.prev_hash + "<br>Hadiah uji coba: " + d.reward + " TRNA";
+async function checkBalance(manual){
+  const btn = el("refreshBtn");
+  if(manual){ btn.textContent = "Memuat..."; btn.disabled = true; }
+  try {
+    const d = await call("/balance?address=" + encodeURIComponent(address));
+    el("bal").textContent = d.balance ?? 0;
+    el("updated").textContent = "Terakhir update: " + new Date().toLocaleTimeString("id-ID");
+    loadHistory();
+    loadChain();
+    return d;
+  } catch(e) {
+    el("updated").textContent = "Gagal refresh, cek koneksi";
+  } finally {
+    if(manual){ btn.textContent = "Refresh saldo"; btn.disabled = false; }
   }
-  await segarkan();
-  tombol.disabled = false;
-  tombol.textContent = "Tambang Blok Berikutnya";
 }
-async function kirim(){
-  const tujuan = document.getElementById("tujuan").value.trim();
-  const jumlah = Number(document.getElementById("jumlah").value);
-  if(!tujuan.startsWith("TRNA")){ alert("Alamat tujuan harus diawali TRNA"); return; }
-  if(!(jumlah > 0)){ alert("Jumlah harus lebih dari 0"); return; }
-  const r = await fetch("/send?from=" + encodeURIComponent(alamat) + "&to=" + encodeURIComponent(tujuan) + "&amount=" + encodeURIComponent(jumlah) + "&secret=" + encodeURIComponent(kunci));
-  const d = await r.json();
+async function loadChain(){
+  try {
+    const d = await call("/chain");
+    el("chainInfo").textContent = "Blok #" + d.block_height + " • Reward blok: " + d.block_reward + " TRNA • Tercetak: " + d.issued + " / 21.000.000 • Halving berikutnya di blok " + d.next_halving;
+    if(mining){
+      el("pending").textContent = d.miners > 0 ? (d.block_reward / d.miners).toFixed(4) : d.block_reward;
+      el("mineStats").textContent = "Penambang blok ini: " + d.miners + " • Blok selesai dalam " + d.seconds_left + " detik • Hashrate semua sama rata";
+    }
+  } catch(e) {}
+}
+async function loadHistory(){
+  try {
+    const d = await call("/history?address=" + encodeURIComponent(address));
+    const list = d.history || [];
+    if(!list.length){ el("history").innerHTML = '<div class="small">Belum ada transaksi</div>'; return; }
+    el("history").innerHTML = list.map(function(t){
+      const sign = t.amount >= 0 ? "+" : "";
+      const cls = t.amount >= 0 ? "plus" : "minus";
+      const waktu = new Date(t.time).toLocaleString("id-ID");
+      return '<div class="tx"><span class="' + cls + '">' + sign + t.amount + ' TRNA</span> ' + t.type +
+        '<div class="small">' + (t.counterpart || "") + '</div>' +
+        '<div class="small">' + waktu + '</div></div>';
+    }).join("");
+  } catch(e) {}
+}
+let mining = false, mineTimer = null, myEpoch = null, epochEnd = 0, attempts = 0, claiming = false, lastBeat = 0;
+function toggleMine(){ mining ? stopMine() : startMine(); }
+async function joinEpoch(){
+  const d = await call("/mine/join?address=" + encodeURIComponent(address) + "&secret=" + encodeURIComponent(secret));
+  if(d.error){ alert(d.error); return false; }
+  myEpoch = d.epoch;
+  epochEnd = d.epoch_end;
+  attempts = 0;
+  lastBeat = Date.now();
+  el("mineMsg").textContent = "Kamu terdaftar di blok menit ini. Tetap di tab ini minimal 40 detik biar dapat bagian.";
+  loadChain();
+  return true;
+}
+async function startMine(){
+  if(!(await joinEpoch())) return;
+  mining = true;
+  el("mineBtn").textContent = "⏹️ Berhenti mining";
+  el("mineWarning").style.display = "block";
+  mineTimer = setInterval(tickMine, 250);
+}
+async function stopMine(){
+  mining = false;
+  clearInterval(mineTimer);
+  el("mineBtn").textContent = "▶️ Mulai mining";
+  el("mineWarning").style.display = "none";
+  el("mineBar").style.width = "0%";
+  el("pending").textContent = "0";
+  el("mineHash").textContent = "";
+  el("mineMsg").textContent = "Mining dihentikan.";
+  if(myEpoch !== null){
+    await call("/mine/leave?address=" + encodeURIComponent(address) + "&secret=" + encodeURIComponent(secret) + "&epoch=" + myEpoch);
+    myEpoch = null;
+  }
+  loadChain();
+}
+function tickMine(){
+  const sisa = epochEnd - Date.now();
+  const progress = Math.max(0, Math.min(1, 1 - sisa / 60000));
+  attempts += Math.round(200 + Math.random() * 300);
+  el("mineBar").style.width = (progress * 100) + "%";
+  el("mineHash").textContent = "Hash: " + randHex(32) + " • Percobaan: " + attempts.toLocaleString("id-ID");
+  if(Date.now() - lastBeat >= 10000 && sisa > 0){
+    lastBeat = Date.now();
+    call("/mine/heartbeat?address=" + encodeURIComponent(address) + "&secret=" + encodeURIComponent(secret) + "&epoch=" + myEpoch);
+  }
+  if(sisa <= 0 && !claiming) finishEpoch();
+}
+async function finishEpoch(){
+  claiming = true;
+  const epochLama = myEpoch;
+  const d = await call("/mine/claim?address=" + encodeURIComponent(address) + "&secret=" + encodeURIComponent(secret) + "&epoch=" + epochLama);
+  if(d.error) el("mineMsg").textContent = d.error;
+  else el("mineMsg").textContent = "Blok #" + d.block_height + " selesai, kamu dapat " + d.your_share + " TRNA dari " + d.miners + " penambang.";
+  checkBalance();
+  if(mining) await joinEpoch();
+  claiming = false;
+}
+async function wakeUp(){
+  if(!mining || claiming) return;
+  if(myEpoch === null){ await joinEpoch(); return; }
+  if(Date.now() >= epochEnd) finishEpoch();
+}
+document.addEventListener("visibilitychange", function(){
+  if(!document.hidden) wakeUp();
+});
+window.addEventListener("focus", wakeUp);
+window.addEventListener("online", wakeUp);
+window.addEventListener("beforeunload", function(e){
+  if(mining){
+    e.preventDefault();
+    e.returnValue = "Anda sedang menambang, koin bisa tidak masuk kalau tab ditutup.";
+  }
+});
+async function send(){
+  const to = el("to").value.trim();
+  const amount = el("amount").value;
+  if(!to){ alert("Alamat tujuan kosong"); return; }
+  if(to === address){ alert("Itu alamat wallet kamu sendiri"); return; }
+  if(!(Number(amount) > 0)){ alert("Jumlah harus lebih dari 0"); return; }
+  await claim();
+  const d = await call("/send?from=" + encodeURIComponent(address) + "&to=" + encodeURIComponent(to) + "&amount=" + encodeURIComponent(amount) + "&secret=" + encodeURIComponent(secret));
+  alert(d.error || d.message || "Tidak ada respon dari server");
+  checkBalance();
+}
+function copyAddr(){ copyText(address); }
+function showSecret(){
+  if(confirm("Tampilkan secret? Jangan sampai dilihat orang lain.")){
+    el("secretBox").textContent = secret;
+  }
+}
+function copySecret(){
+  if(confirm("Copy secret? Tempel hanya di tempat aman, jangan kirim ke siapa pun.")){
+    navigator.clipboard.writeText(secret);
+    alert("Secret tersalin");
+  }
+}
+function hideSecret(){ el("secretBox").textContent = ""; }
+async function importWallet(){
+  if(mining) await stopMine();
+  const a = el("impAddr").value.trim();
+  const s = el("impSecret").value.trim();
+  if(!a || !s){ alert("Alamat dan secret harus diisi"); return; }
+  address = a; secret = s;
+  localStorage.setItem("trna_address", address);
+  localStorage.setItem("trna_secret", secret);
+  el("addr").textContent = address;
+  const d = await claim();
   if(d.error){ alert(d.error); return; }
-  document.getElementById("riwayat").textContent = "Kirim " + d.amount + " TRNA ke " + d.to + ". Saldo baru: " + d.your_new_balance + " TRNA";
-  await segarkan();
+  rememberWallet();
+  alert("Wallet ter-import dan tersimpan di daftar");
+  checkBalance();
 }
-muat();
-</script>
-</body>
-</html>`;
-
+async function newWallet(){
+  if(mining) await stopMine();
+  if(!confirm("Buat wallet baru? Wallet lama tetap ada di daftar perangkat ini.")) return;
+  address = "TRNA" + randHex(20);
+  secret = randHex(32);
+  localStorage.setItem("trna_address", address);
+  localStorage.setItem("trna_secret", secret);
+  el("addr").textContent = address;
+  await claim();
+  rememberWallet();
+  checkBalance();
+  alert("Wallet baru dibuat dan tersimpan di daftar.");
+}
+ensureWallet().then(function(){ checkBalance(); });
+setInterval(function(){ checkBalance(); wakeUp(); }, 5000);
+</script></body></html>`;
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const q = url.searchParams;
-    await initDb(env);
-
-    if (path === "/" || path === "/app") {
-      return new Response(APP, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        const q = url.searchParams;
+    env = { ...env, DB: wrapDB(env.DB) };
+    if (path === "/app" || path === "/") {
+      return new Response(APP, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
-
-    if (path === "/wallet/new") {
-      const bytes = crypto.getRandomValues(new Uint8Array(20));
-      const address = "TRNA" + [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
-      const secretBytes = crypto.getRandomValues(new Uint8Array(16));
-      const secret = [...secretBytes].map(b => b.toString(16).padStart(2, "0")).join("");
-      await env.DB_D1.prepare("INSERT INTO wallets (address, balance, secret_hash) VALUES (?, 0, ?)")
-        .bind(address, await sha256(secret)).run();
-      return json({ address, secret, balance: 0, warning: "Save BOTH. The secret is your password, never share it." });
-    }
-
     if (path === "/wallet/claim") {
       const address = q.get("address") || "";
       const secret = q.get("secret") || "";
-      if (secret.length < 8) return json({ error: "Secret must be at least 8 characters" });
-      const wallet = await getWallet(env, address);
-      if (!wallet) return json({ error: "Wallet not found" });
-      if (wallet.secret_hash !== null) return json({ error: "Wallet already has a secret" });
-      await env.DB_D1.prepare("UPDATE wallets SET secret_hash = ? WHERE address = ?")
-        .bind(await sha256(secret), address).run();
-      return json({ message: "Wallet locked with your secret", address });
+      if (!address || !secret) return json({ error: "Address and secret required" });
+      const stored = await env.DB.get("secret:" + address);
+      const hash = await sha256(secret);
+      if (stored !== null && stored !== hash) return json({ error: "Wrong secret for this wallet" });
+      if (stored === null) await env.DB.put("secret:" + address, hash);
+      if (await env.DB.get("balance:" + address) === null) {
+        await env.DB.put("balance:" + address, "0");
+      }
+      return json({ message: "Wallet claimed", address });
     }
-
     if (path === "/balance") {
       const address = q.get("address") || "";
-      const wallet = await getWallet(env, address);
-      if (!wallet) return json({ error: "Wallet not found" });
-      return json({ address, balance: Number(wallet.balance) });
+      const bal = await env.DB.get("balance:" + address);
+      return json({ address, balance: Number(bal || "0") });
     }
-
-    if (path === "/mine") {
+    if (path === "/history") {
       const address = q.get("address") || "";
-      const wallet = await getWallet(env, address);
-      if (!wallet) return json({ error: "Wallet not found. Create one at /wallet/new" });
-      const height = Number(await getMeta(env, "height", "0")) + 1;
-      const prevHash = await getMeta(env, "last_hash", "genesis");
-      const reward = 50;
-      const hash = await sha256(height + prevHash + address + Date.now());
-      await setMeta(env, "height", height);
-      await setMeta(env, "last_hash", hash);
-      await env.DB_D1.prepare("UPDATE wallets SET balance = balance + ? WHERE address = ?").bind(reward, address).run();
-      return json({ message: "Block mined", block_height: height, reward, miner: address, hash, prev_hash: prevHash });
+      let list = [];
+      try { list = JSON.parse(await env.DB.get("history:" + address) || "[]"); } catch (e) { list = []; }
+      return json({ address, history: list });
     }
-
+    if (path === "/chain") {
+      const epoch = Math.floor(Date.now() / (BLOCK_SECONDS * 1000));
+      await distributeEpoch(env, epoch - 1);
+      const height = Number(await env.DB.get("height") || "0");
+      const issued = Number(await env.DB.get("issued") || "0");
+      const miners = await getMiners(env, epoch);
+      return json({
+        block_height: height,
+        block_reward: blockReward(height),
+        issued: issued,
+        max_supply: MAX_SUPPLY,
+        next_halving: (Math.floor(height / HALVING_INTERVAL) + 1) * HALVING_INTERVAL,
+        miners: miners.length,
+        seconds_left: BLOCK_SECONDS - Math.floor((Date.now() / 1000) % BLOCK_SECONDS)
+      });
+    }
+    if (path === "/mine/join") {
+      const address = q.get("address") || "";
+      const secret = q.get("secret") || "";
+      if (!(await checkSecret(env, address, secret))) return json({ error: "Wrong secret" });
+      const epoch = Math.floor(Date.now() / (BLOCK_SECONDS * 1000));
+      await distributeEpoch(env, epoch - 1);
+      const miners = await getMiners(env, epoch);
+      const now = Date.now();
+      const found = miners.find(m => m.address === address);
+      if (found) found.last = now;
+      else miners.push({ address, joined: now, last: now });
+      await env.DB.put("miners:" + epoch, JSON.stringify(miners));
+      return json({ message: "Joined", epoch, epoch_end: (epoch + 1) * BLOCK_SECONDS * 1000, miners: miners.length });
+    }
+    if (path === "/mine/heartbeat") {
+      const address = q.get("address") || "";
+      const secret = q.get("secret") || "";
+      const epoch = Number(q.get("epoch") || "0");
+      if (!(await checkSecret(env, address, secret))) return json({ error: "Wrong secret" });
+      const miners = await getMiners(env, epoch);
+      const found = miners.find(m => m.address === address);
+      if (found) {
+        found.last = Date.now();
+        await env.DB.put("miners:" + epoch, JSON.stringify(miners));
+      }
+      return json({ message: "OK" });
+    }
+    if (path === "/mine/leave") {
+      const address = q.get("address") || "";
+      const secret = q.get("secret") || "";
+      const epoch = Number(q.get("epoch") || "0");
+      if (!(await checkSecret(env, address, secret))) return json({ error: "Wrong secret" });
+      let miners = await getMiners(env, epoch);
+      miners = miners.filter(m => m.address !== address);
+      await env.DB.put("miners:" + epoch, JSON.stringify(miners));
+      return json({ message: "Left", miners: miners.length });
+    }
+    if (path === "/mine/claim") {
+      const address = q.get("address") || "";
+      const secret = q.get("secret") || "";
+      const epoch = Number(q.get("epoch") || "0");
+      if (!(await checkSecret(env, address, secret))) return json({ error: "Wrong secret" });
+      const d = await distributeEpoch(env, epoch);
+      if (d.error) return json(d);
+      return json({ ...d, your_share: d.eligible.includes(address) ? d.share : 0 });
+    }
     if (path === "/send") {
       const from = q.get("from") || "";
       const to = q.get("to") || "";
       const amount = Number(q.get("amount") || "0");
       const secret = q.get("secret") || "";
       if (!(amount > 0)) return json({ error: "Amount must be greater than 0" });
-      const sender = await getWallet(env, from);
-      const recipient = await getWallet(env, to);
-      if (!sender) return json({ error: "Sender wallet not found" });
-      if (!recipient) return json({ error: "Recipient wallet not found" });
-      if (sender.secret_hash === null) return json({ error: "Sender wallet has no secret yet. Lock it at /wallet/claim" });
-      if (sender.secret_hash !== await sha256(secret)) return json({ error: "Wrong secret" });
-      if (Number(sender.balance) < amount) return json({ error: "Insufficient balance" });
-      await env.DB_D1.batch([
-        env.DB_D1.prepare("UPDATE wallets SET balance = balance - ? WHERE address = ?").bind(amount, from),
-        env.DB_D1.prepare("UPDATE wallets SET balance = balance + ? WHERE address = ?").bind(amount, to)
-      ]);
-      return json({ message: "Sent", from, to, amount, your_new_balance: Number(sender.balance) - amount });
+      if (!to.startsWith("TRNA")) return json({ error: "Alamat tujuan harus diawali TRNA" });
+      if (from === to) return json({ error: "Tidak bisa kirim ke wallet sendiri" });
+      const fromBal = await env.DB.get("balance:" + from);
+      if (fromBal === null) return json({ error: "Sender wallet not found" });
+      let toBal = await env.DB.get("balance:" + to);
+      if (toBal === null) {
+        await env.DB.put("balance:" + to, "0");
+        toBal = "0";
+      }
+      if (!(await checkSecret(env, from, secret))) return json({ error: "Wrong secret" });
+      if (Number(fromBal) < amount) return json({ error: "Insufficient balance" });
+      await env.DB.put("balance:" + from, String(Number(fromBal) - amount));
+      await env.DB.put("balance:" + to, String(Number(toBal) + amount));
+      const now = Date.now();
+      await addHistory(env, from, { type: "Kirim", amount: -amount, counterpart: "ke " + to, time: now });
+      await addHistory(env, to, { type: "Terima", amount: amount, counterpart: "dari " + from, time: now });
+      return json({ message: "Sent", from, to, amount, your_new_balance: Number(fromBal) - amount });
     }
-
-    const height = Number(await getMeta(env, "height", "0"));
-    return json({
-      name: "Tarnacoin Node",
-      symbol: "TRNA",
-      version: "0.6.0",
-      network: "testnet",
-      storage: "D1",
-      block_height: height,
-      message: "The first Tarnacoin node is alive",
-      app: "/app",
-      endpoints: ["/wallet/new", "/balance?address=YOUR_ADDRESS", "/mine?address=YOUR_ADDRESS", "/send?from=YOUR_ADDRESS&to=RECIPIENT&amount=10&secret=YOUR_SECRET"]
-    });
+    const height = Number(await env.DB.get("height") || "0");
+    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.3.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
   }
 };
