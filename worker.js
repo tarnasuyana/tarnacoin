@@ -1,4 +1,5 @@
 import { HEADER_HTML } from "./header.js";
+import { SHARE_HTML } from "./share.js";
 function wrapDB(d1) {
   return {
     async get(k) {
@@ -107,7 +108,7 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid #444;backgroun
 .warning{display:none;background:#7f1d1d;border:1px solid #f87171;color:#fecaca;border-radius:10px;padding:12px;margin:10px 0;font-weight:bold}
 </style></head><body>
 ${HEADER_HTML}
-<h2>⛏️ Tarnacoin <span class="small">v1.6</span></h2>
+<h2>⛏️ Tarnacoin <span class="small">v1.7</span></h2>
 <div class="small" style="text-align:center">Koin adil untuk semua HP • Supply 21 juta • Tanpa VGA</div>
 <div class="card">
 <div class="small">Alamat wallet</div>
@@ -128,6 +129,7 @@ ${HEADER_HTML}
 <div>Estimasi bagianmu blok ini: <b><span id="pending">0</span> TRNA</b> <span class="small">+ peluang undian 5%</span></div>
 <div class="small" id="mineMsg"></div>
 </div>
+${SHARE_HTML}
 <div class="card">
 <h3>Kirim</h3>
 <label>Alamat tujuan</label>
@@ -554,6 +556,6 @@ async function bersih(){
       return json({ message: "Bersih-bersih selesai", baris_terhapus: hasil.meta.changes, batas_epoch: batas });
     }
     const height = Number(await env.DB.get("height") || "0");
-    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.6.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
+    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.7.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
   }
 };
