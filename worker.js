@@ -1,3 +1,4 @@
+import { HEADER_HTML } from "./header.js";
 function wrapDB(d1) {
   return {
     async get(k) {
@@ -104,26 +105,13 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid #444;backgroun
 .bar{background:linear-gradient(90deg,#b97e00,#ffd34d);height:100%;width:0%;transition:width .25s}
 .walletItem{border-top:1px solid #333;padding:10px 0}
 .warning{display:none;background:#7f1d1d;border:1px solid #f87171;color:#fecaca;border-radius:10px;padding:12px;margin:10px 0;font-weight:bold}
-.langBar{text-align:center;margin:10px 0}
-.langBar select{background:#27272a;color:#fff;border:1px solid #444;padding:8px 12px;border-radius:999px;font-weight:bold}
-.goog-te-banner-frame{display:none!important}
-body{top:0!important}
 </style></head><body>
-<h2>⛏️ Tarnacoin <span class="small">v1.5</span></h2>
+${HEADER_HTML}
+<h2>⛏️ Tarnacoin <span class="small">v1.6</span></h2>
 <div class="small" style="text-align:center">Koin adil untuk semua HP • Supply 21 juta • Tanpa VGA</div>
-<div class="langBar notranslate" translate="no">
-<select id="langSelect" onchange="gantiBahasa(this.value)">
-<option value="id">🌐 🇮🇩 ID</option>
-<option value="zh-CN">🌐 🇨🇳 中文</option>
-<option value="en">🌐 🇺🇸 EN</option>
-<option value="ar">🌐 🇸🇦 عربي</option>
-<option value="ja">🌐 🇯🇵 日本語</option>
-</select>
-</div>
-<div id="google_translate_element" style="display:none"></div>
 <div class="card">
 <div class="small">Alamat wallet</div>
-<div class="small notranslate" translate="no" id="addr">-</div>
+<div class="small" id="addr">-</div>
 <button onclick="copyAddr()">Copy alamat</button>
 <div class="big"><span id="bal">0</span> TRNA</div>
 <button id="refreshBtn" onclick="checkBalance(true)">Refresh saldo</button>
@@ -422,24 +410,7 @@ async function newWallet(){
 }
 ensureWallet().then(function(){ checkBalance(); });
 setInterval(function(){ checkBalance(); wakeUp(); }, 5000);
-</script>
-<script>
-function gantiBahasa(kode){
-  document.cookie = "googtrans=/id/" + kode + "; path=/";
-  location.reload();
-}
-function googleTranslateElementInit(){
-  new google.translate.TranslateElement({pageLanguage:"id",includedLanguages:"id,en,zh-CN,ar,ja",autoDisplay:false},"google_translate_element");
-}
-(function(){
-  var m = document.cookie.match(/googtrans=\/id\/([^;]+)/);
-  if(m) document.getElementById("langSelect").value = m[1];
-  var s = document.createElement("script");
-  s.src = "https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit";
-  document.body.appendChild(s);
-})();
-</script>
-</body></html>`;
+</script></body></html>`;
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -583,6 +554,6 @@ async function bersih(){
       return json({ message: "Bersih-bersih selesai", baris_terhapus: hasil.meta.changes, batas_epoch: batas });
     }
     const height = Number(await env.DB.get("height") || "0");
-    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.5.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
+    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.6.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
   }
 };
