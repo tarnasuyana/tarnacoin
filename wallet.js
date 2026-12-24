@@ -14,6 +14,7 @@ h2{margin:4px 0}
 .small{font-size:13px;color:#9ca3af;word-break:break-all}
 .saldo{font-size:34px;font-weight:800;color:#4ade80}
 button{width:100%;padding:13px;margin:6px 0;border:0;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.5}
 .btnHijau{background:linear-gradient(180deg,#4ade80,#22c55e);color:#052e16}
 .btnGelap{background:#1f2937;color:#e5e7eb}
 input,textarea{width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:12px;border:1px solid #374151;background:#0b1220;color:#e5e7eb;font-size:15px}
@@ -41,13 +42,17 @@ a{color:#4ade80}
 <div class="saldo" id="saldo">- SOL</div>
 <button class="btnHijau" onclick="mintaAirdrop()">🚰 Minta 1 SOL Latihan Gratis</button>
 <button class="btnGelap" onclick="cekSaldo()">🔄 Cek Saldo</button>
+<button class="btnGelap" onclick="buatWalletLagi()">➕ Buat Wallet Baru Lagi</button>
+<div class="small">Atau ganti ke wallet lain pakai kunci rahasianya:</div>
+<textarea id="inputKunci2" rows="3" placeholder="Tempel kunci rahasia wallet lain"></textarea>
+<button class="btnGelap" onclick="imporWallet2()">Impor Wallet Lain</button>
 </div>
 
 <div class="card" id="kotakKirim" style="display:none">
 <h3>Kirim SOL Latihan</h3>
 <input id="tujuan" placeholder="Alamat tujuan">
 <input id="jumlah" type="number" step="0.01" placeholder="Jumlah SOL, contoh 0.1">
-<button class="btnHijau" onclick="kirimSOL()">Kirim</button>
+<button class="btnHijau" id="tombolKirim" onclick="kirimSOL()">Kirim</button>
 </div>
 
 <div class="card" id="kotakKunci" style="display:none">
@@ -66,6 +71,7 @@ var koneksi = new solanaWeb3.Connection("https://api.devnet.solana.com", "confir
 var wallet = null;
 
 function pesan(t){ document.getElementById("pesan").textContent = t; }
+function pesanHTML(t){ document.getElementById("pesan").innerHTML = t; }
 
 function tampilkan(){
   document.getElementById("kotakBuat").style.display = "none";
@@ -84,15 +90,25 @@ function buatWallet(){
   pesan("Wallet jadi kak. Salin kunci rahasianya dan simpan baik-baik ya.");
 }
 
-function imporWallet(){
+function buatWalletLagi(){
+  var yakin = confirm("Buat wallet baru lagi?\\n\\nWallet yang sekarang cuma bisa dibuka lagi pakai kunci rahasianya. Pastikan kunci wallet ini sudah kakak simpan di catatan.");
+  if(!yakin) return;
+  buatWallet();
+  alert("Wallet baru jadi kak.\\n\\nAlamatnya: " + wallet.publicKey.toBase58() + "\\n\\nJangan lupa salin dan simpan kunci rahasianya.");
+}
+
+function imporDari(idKotak){
   try{
-    var arr = JSON.parse(document.getElementById("inputKunci").value.trim());
+    var arr = JSON.parse(document.getElementById(idKotak).value.trim());
     wallet = solanaWeb3.Keypair.fromSecretKey(new Uint8Array(arr));
     localStorage.setItem("tarna_wallet_devnet", JSON.stringify(arr));
     tampilkan();
     pesan("Wallet berhasil diimpor.");
+    alert("Wallet berhasil diimpor kak.\\n\\nAlamatnya: " + wallet.publicKey.toBase58());
   }catch(e){ pesan("Kuncinya tidak kebaca kak, cek lagi tempelannya."); }
 }
+function imporWallet(){ imporDari("inputKunci"); }
+function imporWallet2(){ imporDari("inputKunci2"); }
 
 async function cekSaldo(){
   if(!wallet) return;
@@ -108,16 +124,24 @@ async function mintaAirdrop(){
     var tanda = await koneksi.requestAirdrop(wallet.publicKey, solanaWeb3.LAMPORTS_PER_SOL);
     await koneksi.confirmTransaction(tanda);
     pesan("Berhasil kak, 1 SOL latihan masuk.");
+    alert("Berhasil kak, 1 SOL latihan masuk.");
     cekSaldo();
   }catch(e){ pesan("Kerannya lagi pelit kak, kena batas. Tunggu semenit terus coba lagi."); }
 }
 
 async function kirimSOL(){
+  var tombol = document.getElementById("tombolKirim");
   try{
-    var tujuan = new solanaWeb3.PublicKey(document.getElementById("tujuan").value.trim());
+    var alamatTujuan = document.getElementById("tujuan").value.trim();
+    var tujuan = new solanaWeb3.PublicKey(alamatTujuan);
     var jumlah = parseFloat(document.getElementById("jumlah").value);
-    if(!jumlah || jumlah <= 0){ pesan("Jumlahnya isi dulu kak."); return; }
-    pesan("Lagi ngirim ke jaringan Solana...");
+    if(!jumlah || jumlah <= 0){ alert("Jumlahnya isi dulu kak."); return; }
+    if(alamatTujuan === wallet.publicKey.toBase58()){ alert("Itu alamat wallet kakak sendiri."); return; }
+    var yakin = confirm("Kirim " + jumlah + " SOL latihan ke alamat ini?\\n\\n" + alamatTujuan + "\\n\\nFee jaringan kira-kira 0.000005 SOL.\\nPencet OK buat kirim, Batal buat urungkan.");
+    if(!yakin){ pesan("Kirim dibatalkan."); return; }
+    tombol.disabled = true;
+    tombol.textContent = "Lagi ngirim, tunggu...";
+    pesan("Lagi ngirim ke jaringan Solana, jangan pencet lagi...");
     var tx = new solanaWeb3.Transaction().add(
       solanaWeb3.SystemProgram.transfer({
         fromPubkey: wallet.publicKey,
@@ -126,9 +150,17 @@ async function kirimSOL(){
       })
     );
     var tanda = await solanaWeb3.sendAndConfirmTransaction(koneksi, tx, [wallet]);
-    pesan("Terkirim kak. Bukti transaksinya: " + tanda);
+    pesanHTML("✅ Terkirim kak, " + jumlah + " SOL ke " + alamatTujuan + "<br>Bukti transaksinya: <a href=\\"https://explorer.solana.com/tx/" + tanda + "?cluster=devnet\\" target=\\"_blank\\">klik buat lihat di explorer</a>");
+    alert("✅ Berhasil terkirim kak!\\n\\n" + jumlah + " SOL sudah masuk ke alamat tujuan.");
+    document.getElementById("jumlah").value = "";
     cekSaldo();
-  }catch(e){ pesan("Gagal kirim kak: " + e.message); }
+  }catch(e){
+    pesan("Gagal kirim kak: " + e.message);
+    alert("Gagal kirim kak:\\n\\n" + e.message);
+  }finally{
+    tombol.disabled = false;
+    tombol.textContent = "Kirim";
+  }
 }
 
 function salinAlamat(){ navigator.clipboard.writeText(wallet.publicKey.toBase58()); pesan("Alamat kesalin."); }
