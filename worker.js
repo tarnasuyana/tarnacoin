@@ -1,5 +1,6 @@
 import { HEADER_HTML } from "./header.js";
 import { SHARE_HTML } from "./share.js";
+import { WALLET_HTML } from "./wallet.js";
 function wrapDB(d1) {
   return {
     async get(k) {
@@ -421,6 +422,9 @@ export default {
     env = { ...env, RAWDB: env.DB, DB: wrapDB(env.DB) };
     if (path === "/app" || path === "/") {
       return new Response(APP, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+    }
+    if (path === "/wallet") {
+      return new Response(WALLET_HTML, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
     if (path === "/wallet/claim") {
       const address = q.get("address") || "";
