@@ -107,14 +107,18 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid #444;backgroun
 .bar{background:linear-gradient(90deg,#b97e00,#ffd34d);height:100%;width:0%;transition:width .25s}
 .walletItem{border-top:1px solid #333;padding:10px 0}
 .warning{display:none;background:#7f1d1d;border:1px solid #f87171;color:#fecaca;border-radius:10px;padding:12px;margin:10px 0;font-weight:bold}
+summary{cursor:pointer;padding:6px 0}
 </style></head><body>
-${HEADER_HTML}
-<h2>⛏️ Tarnacoin <span class="small">v1.7</span></h2>
+\${HEADER_HTML}
+<h2>⛏️ Tarnacoin <span class="small">v1.8</span></h2>
 <div class="small" style="text-align:center">Koin adil untuk semua HP • Supply 21 juta • Tanpa VGA</div>
 <div class="card">
-<div class="small">Alamat wallet</div>
+<div class="small">Alamat wallet yang lagi aktif</div>
 <div class="small" id="addr">-</div>
-<button onclick="copyAddr()">Copy alamat</button>
+<button class="ghost" onclick="copyAddr()">Copy alamat</button>
+<button onclick="copySecret()">🔑 Backup Secret wallet ini</button>
+<div class="small" id="secretBox"></div>
+<div class="small" id="toast" style="color:#4ade80"></div>
 <div class="big"><span id="bal">0</span> TRNA</div>
 <button id="refreshBtn" onclick="checkBalance(true)">Refresh saldo</button>
 <div class="small" id="updated"></div>
@@ -130,7 +134,7 @@ ${HEADER_HTML}
 <div>Estimasi bagianmu blok ini: <b><span id="pending">0</span> TRNA</b> <span class="small">+ peluang undian 5%</span></div>
 <div class="small" id="mineMsg"></div>
 </div>
-${SHARE_HTML}
+\${SHARE_HTML}
 <div class="card">
 <h3>Kirim</h3>
 <label>Alamat tujuan</label>
@@ -146,26 +150,29 @@ ${SHARE_HTML}
 </div>
 <div class="card">
 <h3>Daftar wallet di perangkat ini</h3>
+<div class="small">Tiap wallet punya tombol Backup Secret sendiri-sendiri.</div>
 <div id="walletList"></div>
-<button class="ghost" onclick="renameCurrent()">✏️ Kasih nama wallet ini</button>
+<button class="ghost" onclick="renameCurrent()">✏️ Kasih nama wallet yang lagi aktif</button>
 </div>
 <div class="card">
-<h3>Wallet</h3>
-<button onclick="showSecret()">Lihat Secret</button>
-<button onclick="copySecret()">Copy secret</button>
-<button onclick="hideSecret()">Sembunyikan secret</button>
-<div class="small" id="secretBox"></div>
-<label>Import wallet (alamat)</label>
+<details>
+<summary><b>Pengaturan lanjutan</b> <span class="small">(import / buat wallet baru)</span></summary>
+<div class="small" style="margin-top:10px">Import butuh alamat DAN secret, dua-duanya dari catatan backup kamu.</div>
+<label>Alamat wallet</label>
 <input id="impAddr" placeholder="TRNA...">
-<label>Import wallet (secret)</label>
+<label>Secret wallet</label>
 <input id="impSecret" placeholder="secret">
-<button onclick="importWallet()">Import</button>
-<button onclick="newWallet()">Buat wallet baru</button>
+<button onclick="importWallet()">Import wallet ini</button>
+<hr style="border-color:#333">
+<button class="ghost" onclick="newWallet()">Buat wallet baru</button>
+</details>
 </div>
 <script>
 let address = localStorage.getItem("trna_address") || "";
 let secret = localStorage.getItem("trna_secret") || "";
 function el(id){ return document.getElementById(id); }
+function toast(t){ el("toast").textContent = t; }
+function esc(t){ return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;"); }
 function randHex(n){
   const a = new Uint8Array(n); crypto.getRandomValues(a);
   return [...a].map(b => b.toString(16).padStart(2,"0")).join("");
@@ -190,19 +197,30 @@ function renderWallets(){
   const list = loadWallets();
   if(!list.length){ el("walletList").innerHTML = '<div class="small">Belum ada wallet tersimpan</div>'; return; }
   el("walletList").innerHTML = list.map(function(w, i){
-    const aktif = w.address === address ? ' <span class="plus">● aktif</span>' : "";
+    const aktif = w.address === address;
     const pendek = w.address.slice(0, 12) + "..." + w.address.slice(-6);
-    return '<div class="walletItem"><b>' + w.name + '</b>' + aktif +
+    return '<div class="walletItem"><b>' + esc(w.name) + '</b>' + (aktif ? ' <span class="plus">● aktif</span>' : "") +
       '<div class="small">' + pendek + '</div>' +
-      '<button class="ghost" onclick="switchWallet(' + i + ')">Pakai</button>' +
+      (aktif ? "" : '<button class="ghost" onclick="switchWallet(' + i + ')">Pakai</button>') +
       '<button class="ghost" onclick="copyText(\\'' + w.address + '\\')">Copy alamat</button>' +
-      '<button class="ghost" onclick="deleteWallet(' + i + ')">Hapus</button></div>';
+      '<button onclick="copySecretFor(' + i + ')">🔑 Backup Secret ' + esc(w.name) + '</button>' +
+      (aktif ? "" : '<button class="ghost" onclick="deleteWallet(' + i + ')">Hapus</button>') +
+      '</div>';
   }).join("");
+}
+function copySecretFor(i){
+  const w = loadWallets()[i];
+  if(!w) return;
+  if(confirm("Copy secret " + w.name + " (" + w.address.slice(0,12) + "...)? Tempel hanya di catatan aman, jangan kirim ke siapa pun.")){
+    navigator.clipboard.writeText(w.secret);
+    toast("Secret " + w.name + " tersalin, simpan di catatan ya");
+  }
 }
 async function switchWallet(i){
   if(mining) await stopMine();
   const w = loadWallets()[i];
   if(!w) return;
+  if(!confirm("Pindah pakai " + w.name + "?")) return;
   address = w.address; secret = w.secret;
   localStorage.setItem("trna_address", address);
   localStorage.setItem("trna_secret", secret);
@@ -211,25 +229,26 @@ async function switchWallet(i){
   await claim();
   renderWallets();
   checkBalance();
-  alert("Sekarang pakai " + w.name);
+  toast("Sekarang pakai " + w.name);
 }
 function deleteWallet(i){
   let list = loadWallets();
   const w = list[i];
   if(!w) return;
   if(w.address === address){ alert("Wallet yang lagi aktif tidak bisa dihapus dari daftar"); return; }
-  if(!confirm("Hapus " + w.name + " dari daftar perangkat ini? Saldonya tetap ada, tapi butuh secret buat import lagi.")) return;
+  if(!confirm("Hapus " + w.name + " dari daftar perangkat ini? Saldonya tetap ada, tapi butuh alamat + secret buat import lagi.")) return;
   list.splice(i, 1);
   localStorage.setItem("trna_wallets", JSON.stringify(list));
   renderWallets();
+  toast(w.name + " dihapus dari daftar");
 }
 function renameCurrent(){
-  const nama = prompt("Nama wallet ini:", "");
+  const nama = prompt("Nama wallet yang lagi aktif:", "");
   if(nama) rememberWallet(nama.trim());
 }
 function copyText(t){
   navigator.clipboard.writeText(t);
-  alert("Alamat tersalin");
+  toast("Alamat tersalin");
 }
 async function ensureWallet(){
   if(!address || !secret){
@@ -365,55 +384,55 @@ async function send(){
   if(!to){ alert("Alamat tujuan kosong"); return; }
   if(to === address){ alert("Itu alamat wallet kamu sendiri"); return; }
   if(!(Number(amount) > 0)){ alert("Jumlah harus lebih dari 0"); return; }
+  if(!confirm("Kirim " + amount + " TRNA ke " + to.slice(0,12) + "...?")) return;
   await claim();
   const d = await call("/send?from=" + encodeURIComponent(address) + "&to=" + encodeURIComponent(to) + "&amount=" + encodeURIComponent(amount) + "&secret=" + encodeURIComponent(secret));
   alert(d.error || d.message || "Tidak ada respon dari server");
   checkBalance();
 }
 function copyAddr(){ copyText(address); }
-function showSecret(){
-  if(confirm("Tampilkan secret? Jangan sampai dilihat orang lain.")){
-    el("secretBox").textContent = secret;
-  }
-}
 function copySecret(){
-  if(confirm("Copy secret? Tempel hanya di tempat aman, jangan kirim ke siapa pun.")){
+  if(confirm("Copy secret wallet yang lagi aktif? Tempel hanya di tempat aman, jangan kirim ke siapa pun.")){
     navigator.clipboard.writeText(secret);
-    alert("Secret tersalin");
+    toast("Secret wallet aktif tersalin, simpan di catatan ya");
   }
 }
 function hideSecret(){ el("secretBox").textContent = ""; }
 async function importWallet(){
-  if(mining) await stopMine();
   const a = el("impAddr").value.trim();
   const s = el("impSecret").value.trim();
-  if(!a || !s){ alert("Alamat dan secret harus diisi"); return; }
+  if(!a || !s){ alert("Alamat dan secret harus diisi dua-duanya"); return; }
+  if(!confirm("Import dan pindah pakai wallet " + a.slice(0,12) + "...? Wallet lama tetap ada di daftar.")) return;
+  const d = await call("/wallet/claim?address=" + encodeURIComponent(a) + "&secret=" + encodeURIComponent(s));
+  if(d.error){ alert("Gagal import: " + d.error + ". Wallet aktif kamu tidak berubah."); return; }
+  if(mining) await stopMine();
   address = a; secret = s;
   localStorage.setItem("trna_address", address);
   localStorage.setItem("trna_secret", secret);
   el("addr").textContent = address;
-  const d = await claim();
-  if(d.error){ alert(d.error); return; }
+  el("impSecret").value = "";
+  hideSecret();
   rememberWallet();
-  alert("Wallet ter-import dan tersimpan di daftar");
+  toast("Wallet ter-import dan tersimpan di daftar");
   checkBalance();
 }
 async function newWallet(){
-  if(mining) await stopMine();
   if(!confirm("Buat wallet baru? Wallet lama tetap ada di daftar perangkat ini.")) return;
+  if(mining) await stopMine();
   address = "TRNA" + randHex(20);
   secret = randHex(32);
   localStorage.setItem("trna_address", address);
   localStorage.setItem("trna_secret", secret);
   el("addr").textContent = address;
+  hideSecret();
   await claim();
   rememberWallet();
   checkBalance();
-  alert("Wallet baru dibuat dan tersimpan di daftar.");
+  toast("Wallet baru dibuat, jangan lupa Backup Secret-nya");
 }
 ensureWallet().then(function(){ checkBalance(); });
 setInterval(function(){ checkBalance(); wakeUp(); }, 5000);
-</script></body></html>`;
+<\/script></body></html>`;
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -549,7 +568,7 @@ async function bersih(){
   const r = await fetch("/admin/cleanup?key=" + encodeURIComponent(document.getElementById("key").value));
   document.getElementById("hasil").textContent = JSON.stringify(await r.json(), null, 2);
 }
-</script></body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+<\/script></body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
     if (path === "/admin/cleanup") {
       if (!env.ADMIN_KEY || q.get("key") !== env.ADMIN_KEY) return json({ error: "Kunci admin salah" });
@@ -560,6 +579,6 @@ async function bersih(){
       return json({ message: "Bersih-bersih selesai", baris_terhapus: hasil.meta.changes, batas_epoch: batas });
     }
     const height = Number(await env.DB.get("height") || "0");
-    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.7.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
+    return json({ name: "Tarnacoin Node", symbol: "TRNA", version: "1.8.0", network: "testnet", block_height: height, max_supply: MAX_SUPPLY, app: "/app" });
   }
 };
