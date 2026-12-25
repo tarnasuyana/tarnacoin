@@ -109,7 +109,7 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid #444;backgroun
 .warning{display:none;background:#7f1d1d;border:1px solid #f87171;color:#fecaca;border-radius:10px;padding:12px;margin:10px 0;font-weight:bold}
 summary{cursor:pointer;padding:6px 0}
 </style></head><body>
-\${HEADER_HTML}
+${HEADER_HTML}
 <h2>⛏️ Tarnacoin <span class="small">v1.8</span></h2>
 <div class="small" style="text-align:center">Koin adil untuk semua HP • Supply 21 juta • Tanpa VGA</div>
 <div class="card">
@@ -134,7 +134,7 @@ summary{cursor:pointer;padding:6px 0}
 <div>Estimasi bagianmu blok ini: <b><span id="pending">0</span> TRNA</b> <span class="small">+ peluang undian 5%</span></div>
 <div class="small" id="mineMsg"></div>
 </div>
-\${SHARE_HTML}
+${SHARE_HTML}
 <div class="card">
 <h3>Kirim</h3>
 <label>Alamat tujuan</label>
